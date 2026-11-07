@@ -394,7 +394,7 @@ void rebuild_rows() {
     app.rows.clear();
     for (std::size_t i = 0; i < app.results.groups.size(); ++i)
         for (std::size_t j = 0; j < app.results.groups[i].files.size(); ++j)
-            app.rows.push_back({i, j, (i % 2) != 0});
+            app.rows.push_back({i, j, (i % 2) == 0});
     app.checked.assign(app.rows.size(), 0);
 }
 
@@ -518,13 +518,15 @@ void draw_tree_watermark(HDC dc) {
     int contentBottom = 0;
     for (auto node = TreeView_GetFirstVisible(app.tree); node; node = TreeView_GetNextVisible(app.tree, node)) {
         RECT row{};
-        if (!TreeView_GetItemRect(app.tree, node, &row, FALSE)) break;
+        // Never guess an empty area when native layout is incomplete.
+        if (!TreeView_GetItemRect(app.tree, node, &row, FALSE)) return;
         contentBottom = row.bottom;
         if (row.bottom >= rect.bottom) return;
     }
     const int saved = SaveDC(dc);
     IntersectClipRect(dc, 0, contentBottom, rect.right, rect.bottom);
-    HBRUSH background = CreateSolidBrush(treeBackground); FillRect(dc, &rect, background); DeleteObject(background);
+    // The native tree already painted its background. Filling here can erase
+    // siblings moved by expansion; overlay only the transparent watermark.
     draw_resource(dc, IDR_TREE_BACKGROUND, rect.right-218, rect.bottom-300);
     RestoreDC(dc, saved);
 }
@@ -552,7 +554,7 @@ void sort_results() {
         } else order = compare(app.results.groups[a.row.group].files[a.row.file], app.results.groups[b.row.group].files[b.row.file]);
         return app.sortDescending ? order > 0 : order < 0;
     });
-    bool tinted = false;
+    bool tinted = true;
     for (std::size_t i = 0; i < sorted.size(); ++i) {
         if (i && sorted[i].row.group != sorted[i-1].row.group) tinted = !tinted;
         app.rows[i] = sorted[i].row; app.rows[i].tinted = tinted; app.checked[i] = sorted[i].checked;
@@ -724,7 +726,7 @@ void draw_page() {
             RECT client{}; GetClientRect(app.window, &client);
             const int hintHeight = app.hintVisible ? 60 : 0;
             const int listHeight = std::max(100L, client.bottom - 30 - 71 - hintHeight);
-            app.resultsView = control(0, WC_LISTVIEWW, L"", LVS_REPORT | LVS_SHOWSELALWAYS | LVS_OWNERDATA | LVS_SINGLESEL | LVS_SHAREIMAGELISTS,
+            app.resultsView = control(0, WC_LISTVIEWW, L"", LVS_REPORT | LVS_SHOWSELALWAYS | LVS_OWNERDATA | LVS_OWNERDRAWFIXED | LVS_SINGLESEL | LVS_SHAREIMAGELISTS,
                 listX, 30, client.right-listX, listHeight, IDC_RESULTS);
             ListView_SetExtendedListViewStyle(app.resultsView, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER | LVS_EX_CHECKBOXES);
             ListView_SetCallbackMask(app.resultsView, LVIS_STATEIMAGEMASK);
@@ -1051,49 +1053,92 @@ void result_action(int action) {
     } else ShellExecuteW(app.window, L"open", path.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 }
 
+int file_icon(const dff::File& file) {
+    const auto extension = file.path.extension().wstring();
+    auto [icon, inserted] = app.fileIcons.try_emplace(extension, 0);
+    if (inserted) {
+        SHFILEINFOW shell{};
+        if (SHGetFileInfoW(extension.c_str(), FILE_ATTRIBUTE_NORMAL, &shell, sizeof(shell),
+                SHGFI_SYSICONINDEX | SHGFI_SMALLICON | SHGFI_USEFILEATTRIBUTES)) icon->second = shell.iIcon;
+    }
+    return icon->second;
+}
+
+std::wstring result_text(const dff::File& file, int column) {
+    if (column == 0) return file.path.filename().wstring();
+    if (column == 1) return file.path.parent_path().wstring();
+    if (column == 2) return format_size(file.size);
+    if (column == 3) {
+        FILETIME stamp{static_cast<DWORD>(file.modified), static_cast<DWORD>(static_cast<std::uint64_t>(file.modified)>>32)};
+        FILETIME local{}; SYSTEMTIME time{};
+        if (FileTimeToLocalFileTime(&stamp, &local) && FileTimeToSystemTime(&local, &time)) {
+            wchar_t date[40]{};
+            swprintf_s(date, L"%02u.%02u.%04u %02u:%02u:%02u", time.wDay, time.wMonth,
+                time.wYear, time.wHour, time.wMinute, time.wSecond);
+            return date;
+        }
+    }
+    return {};
+}
+
 void fill_virtual_row(NMLVDISPINFOW* info) {
     if (info->item.iItem < 0 || static_cast<std::size_t>(info->item.iItem) >= app.rows.size()) return;
     const Row row = app.rows[info->item.iItem];
     const auto& file = app.results.groups[row.group].files[row.file];
-    if (info->item.mask & LVIF_IMAGE) {
-        const auto extension = file.path.extension().wstring();
-        auto [icon, inserted] = app.fileIcons.try_emplace(extension, 0);
-        if (inserted) {
-            SHFILEINFOW shell{};
-            if (SHGetFileInfoW(extension.c_str(), FILE_ATTRIBUTE_NORMAL, &shell, sizeof(shell), SHGFI_SYSICONINDEX | SHGFI_SMALLICON | SHGFI_USEFILEATTRIBUTES)) icon->second = shell.iIcon;
-        }
-        info->item.iImage = icon->second;
-    }
+    if (info->item.mask & LVIF_IMAGE) info->item.iImage = file_icon(file);
     if (info->item.mask & LVIF_STATE) {
         info->item.stateMask = LVIS_STATEIMAGEMASK;
         info->item.state = INDEXTOSTATEIMAGEMASK(app.checked[info->item.iItem] ? 2 : 1);
     }
     if (info->item.mask & LVIF_TEXT) {
         static thread_local std::wstring buffer;
-        switch (info->item.iSubItem) {
-        case 0:
-            buffer = file.path.filename().wstring();
-            break;
-        case 1: buffer = file.path.parent_path().wstring(); break;
-        case 2: buffer = format_size(file.size); break;
-        case 3: {
-            WIN32_FILE_ATTRIBUTE_DATA attributes{};
-            FILETIME localTime{};
-            SYSTEMTIME time{};
-            if (GetFileAttributesExW(file.path.c_str(), GetFileExInfoStandard, &attributes) &&
-                FileTimeToLocalFileTime(&attributes.ftLastWriteTime, &localTime) &&
-                FileTimeToSystemTime(&localTime, &time)) {
-                wchar_t date[40]{};
-                swprintf_s(date, L"%02u.%02u.%04u %02u:%02u:%02u", time.wDay, time.wMonth,
-                           time.wYear, time.wHour, time.wMinute, time.wSecond);
-                buffer = date;
-            } else buffer.clear();
-            break;
-        }
-        default: buffer.clear(); break;
-        }
+        buffer = result_text(file, info->item.iSubItem);
         info->item.pszText = buffer.data();
     }
+}
+
+void draw_result_row(DRAWITEMSTRUCT* item) {
+    if (item->itemID == static_cast<UINT>(-1) || item->itemID >= app.rows.size()) return;
+    const auto index = static_cast<std::size_t>(item->itemID);
+    const auto row = app.rows[index];
+    const auto& file = app.results.groups[row.group].files[row.file];
+    const HDC dc = item->hDC;
+    const int saved = SaveDC(dc);
+    const bool selected = (item->itemState & ODS_SELECTED) != 0;
+    const bool active = GetFocus() == app.resultsView;
+    const COLORREF background = selected ? GetSysColor(active ? COLOR_HIGHLIGHT : COLOR_3DFACE)
+        : row.tinted ? RGB(255,232,214) : RGB(255,255,255);
+    HBRUSH brush = CreateSolidBrush(background); FillRect(dc, &item->rcItem, brush); DeleteObject(brush);
+    SelectObject(dc, app.font); SetBkMode(dc, TRANSPARENT);
+    SetTextColor(dc, selected && active ? GetSysColor(COLOR_HIGHLIGHTTEXT) : GetSysColor(COLOR_WINDOWTEXT));
+    const auto header = ListView_GetHeader(app.resultsView);
+    for (int column = 0; column < Header_GetItemCount(header); ++column) {
+        RECT bounds{};
+        if (!Header_GetItemRect(header, column, &bounds)) continue;
+        MapWindowPoints(header, app.resultsView, reinterpret_cast<POINT*>(&bounds), 2);
+        bounds.top = item->rcItem.top; bounds.bottom = item->rcItem.bottom;
+        RECT clip{};
+        if (!IntersectRect(&clip, &bounds, &item->rcItem)) continue;
+        const int columnDc = SaveDC(dc); IntersectClipRect(dc, clip.left, clip.top, clip.right, clip.bottom);
+        if (column == 0) {
+            const int checkSize = std::min<int>(13, bounds.bottom-bounds.top-2);
+            RECT check{bounds.left+3, bounds.top+(bounds.bottom-bounds.top-checkSize)/2,
+                       bounds.left+3+checkSize, bounds.top+(bounds.bottom-bounds.top-checkSize)/2+checkSize};
+            DrawFrameControl(dc, &check, DFC_BUTTON, DFCS_BUTTONCHECK | (app.checked[index] ? DFCS_CHECKED : 0));
+            const int iconX = check.right+3;
+            const int iconSize = GetSystemMetrics(SM_CYSMICON);
+            if (auto icons = ListView_GetImageList(app.resultsView, LVSIL_SMALL))
+                ImageList_Draw(icons, file_icon(file), dc, iconX, bounds.top+(bounds.bottom-bounds.top-iconSize)/2, ILD_TRANSPARENT);
+            bounds.left = iconX + GetSystemMetrics(SM_CXSMICON)+3;
+        } else bounds.left += 6;
+        bounds.right -= 5;
+        const auto text = result_text(file, column);
+        DrawTextW(dc, text.c_str(), static_cast<int>(text.size()), &bounds,
+            DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+        RestoreDC(dc, columnDc);
+    }
+    if (selected && active && (item->itemState & ODS_FOCUS)) DrawFocusRect(dc, &item->rcItem);
+    RestoreDC(dc, saved);
 }
 
 LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM w, LPARAM l) {
@@ -1137,8 +1182,19 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM w, LPARAM l) {
         DrawEdge(dc, &splitter, EDGE_ETCHED, BF_LEFT | BF_RIGHT);
         EndPaint(window, &paint); return 0;
     }
+    case WM_MEASUREITEM:
+        if (w == IDC_RESULTS) {
+            auto* item = reinterpret_cast<MEASUREITEMSTRUCT*>(l);
+            HDC dc = GetDC(window); auto old = SelectObject(dc, app.font);
+            TEXTMETRICW metrics{}; GetTextMetricsW(dc, &metrics);
+            item->itemHeight = std::max<int>(GetSystemMetrics(SM_CYSMICON), metrics.tmHeight) + 2;
+            SelectObject(dc, old); ReleaseDC(window, dc); return TRUE;
+        }
+        break;
     case WM_DRAWITEM:
-        draw_classic_control(reinterpret_cast<DRAWITEMSTRUCT*>(l)); return TRUE;
+        if (w == IDC_RESULTS) draw_result_row(reinterpret_cast<DRAWITEMSTRUCT*>(l));
+        else draw_classic_control(reinterpret_cast<DRAWITEMSTRUCT*>(l));
+        return TRUE;
     case WM_CTLCOLOREDIT:
         break;
     case WM_LBUTTONDOWN:
@@ -1176,24 +1232,15 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM w, LPARAM l) {
             if (hdr->code == TVN_ITEMEXPANDINGW) {
                 auto* event = reinterpret_cast<NMTREEVIEWW*>(l);
                 if (event->action == TVE_EXPAND) load_children(event->itemNew.hItem);
+            } else if (hdr->code == TVN_ITEMEXPANDEDW) {
+                // Expansion moves native rows using cached pixels. Repaint after
+                // layout completes so lower drives and the watermark stay correct.
+                RedrawWindow(app.tree, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE);
             } else if (hdr->code == TVN_DELETEITEMW) {
                 auto* event = reinterpret_cast<NMTREEVIEWW*>(l);
                 delete reinterpret_cast<TreeNode*>(event->itemOld.lParam);
             }
         } else if (hdr->idFrom == IDC_RESULTS) {
-            if (hdr->code == NM_CUSTOMDRAW) {
-                auto* draw = reinterpret_cast<NMLVCUSTOMDRAW*>(l);
-                if (draw->nmcd.dwDrawStage == CDDS_PREPAINT) return CDRF_NOTIFYITEMDRAW;
-                if (draw->nmcd.dwDrawStage == CDDS_ITEMPREPAINT || draw->nmcd.dwDrawStage == (CDDS_ITEMPREPAINT | CDDS_SUBITEM)) {
-                    const auto row = static_cast<std::size_t>(draw->nmcd.dwItemSpec);
-                    if (row < app.rows.size() && !(draw->nmcd.uItemState & CDIS_SELECTED)) {
-                        draw->clrTextBk = app.rows[row].tinted ? RGB(255,232,214) : RGB(255,255,255);
-                        draw->clrText = RGB(0,0,0);
-                    }
-                    return draw->nmcd.dwDrawStage == CDDS_ITEMPREPAINT ? CDRF_NOTIFYSUBITEMDRAW : CDRF_NEWFONT;
-                }
-                return CDRF_DODEFAULT;
-            }
             if (hdr->code == LVN_COLUMNCLICK) {
                 const int column = reinterpret_cast<NMLISTVIEW*>(l)->iSubItem;
                 app.sortDescending = app.sortColumn == column ? !app.sortDescending : column >= 2;
@@ -1303,15 +1350,15 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM w, LPARAM l) {
 
 } // namespace
 
-int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
+HWND create_application_window(HINSTANCE instance, bool readSettings = true) {
     app.instance = instance;
-    if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return 1;
+    if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return nullptr;
     Gdiplus::GdiplusStartupInput gdiplusInput;
     Gdiplus::GdiplusStartup(&app.gdiplusToken, &gdiplusInput, nullptr);
     INITCOMMONCONTROLSEX controls{sizeof(controls), ICC_TREEVIEW_CLASSES | ICC_LISTVIEW_CLASSES |
         ICC_PROGRESS_CLASS | ICC_UPDOWN_CLASS | ICC_STANDARD_CLASSES | ICC_BAR_CLASSES};
     InitCommonControlsEx(&controls);
-    load_settings();
+    if (readSettings) load_settings();
     WNDCLASSEXW klass{sizeof(klass)};
     klass.style = CS_HREDRAW | CS_VREDRAW;
     klass.lpfnWndProc = window_proc;
@@ -1321,11 +1368,16 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     klass.hCursor = LoadCursorW(nullptr, IDC_ARROW);
     klass.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_WINDOW+1);
     klass.lpszClassName = className;
-    if (!RegisterClassExW(&klass)) return 2;
+    if (!RegisterClassExW(&klass)) return nullptr;
     HWND window = CreateWindowExW(0, className, L"Dublicate File Finder",
         WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, CW_USEDEFAULT, CW_USEDEFAULT, 1100, 720,
         nullptr, nullptr, instance, nullptr);
-    if (!window) return 3;
+    return window;
+}
+
+int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
+    HWND window = create_application_window(instance);
+    if (!window) return 1;
     ShowWindow(window, show);
     UpdateWindow(window);
     MSG message{};
