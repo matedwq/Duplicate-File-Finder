@@ -22,6 +22,8 @@ if(WIN32)
   if(MSVC)
     set_property(TARGET DublicateFileFinder PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
     set_property(TARGET dff_core PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+    # app.rc embeds the custom Windows 10/11 manifest; suppress the linker-generated one.
+    target_link_options(DublicateFileFinder PRIVATE /MANIFEST:NO)
   endif()
 endif()
 
