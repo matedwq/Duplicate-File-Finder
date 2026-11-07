@@ -7,8 +7,33 @@
 #include <iostream>
 #include <set>
 #include <stdexcept>
+#include <dbghelp.h>
+#include <cstdio>
 
 namespace {
+LONG WINAPI crash_report(EXCEPTION_POINTERS* exception) {
+    const auto process = GetCurrentProcess();
+    SymSetOptions(SYMOPT_LOAD_LINES | SYMOPT_UNDNAME);
+    SymInitialize(process, nullptr, TRUE);
+    std::fprintf(stderr, "Native exception %08lx at %p\n", exception->ExceptionRecord->ExceptionCode, exception->ExceptionRecord->ExceptionAddress);
+    CONTEXT context = *exception->ContextRecord;
+    STACKFRAME64 frame{};
+    frame.AddrPC.Offset = context.Rip; frame.AddrPC.Mode = AddrModeFlat;
+    frame.AddrStack.Offset = context.Rsp; frame.AddrStack.Mode = AddrModeFlat;
+    frame.AddrFrame.Offset = context.Rbp; frame.AddrFrame.Mode = AddrModeFlat;
+    for (int i=0; i<24; ++i) {
+        if (!StackWalk64(IMAGE_FILE_MACHINE_AMD64, process, GetCurrentThread(), &frame, &context, nullptr, SymFunctionTableAccess64, SymGetModuleBase64, nullptr)) break;
+        alignas(SYMBOL_INFO) char storage[sizeof(SYMBOL_INFO)+512]{};
+        auto symbol = reinterpret_cast<SYMBOL_INFO*>(storage); symbol->SizeOfStruct = sizeof(SYMBOL_INFO); symbol->MaxNameLen = 511;
+        DWORD64 offset{}; IMAGEHLP_LINE64 line{}; line.SizeOfStruct = sizeof(line); DWORD displacement{};
+        if (SymFromAddr(process, frame.AddrPC.Offset, &offset, symbol)) std::fprintf(stderr, "  %s+%llu", symbol->Name, static_cast<unsigned long long>(offset));
+        else std::fprintf(stderr, "  %llx", static_cast<unsigned long long>(frame.AddrPC.Offset));
+        if (SymGetLineFromAddr64(process, frame.AddrPC.Offset, &displacement, &line)) std::fprintf(stderr, " (%s:%lu)", line.FileName, line.LineNumber);
+        std::fprintf(stderr, "\n");
+    }
+    std::fflush(stderr); return EXCEPTION_EXECUTE_HANDLER;
+}
+
 void require_gui(bool ok, const char* message) { if (!ok) throw std::runtime_error(message); }
 void pump() {
     MSG message{};
@@ -75,6 +100,8 @@ void check_label(const Capture& image, HTREEITEM item) {
 }
 
 int main() {
+    SetUnhandledExceptionFilter(crash_report);
+    std::cerr << std::unitbuf;
     const auto root = std::filesystem::temp_directory_path() / (L"dff_gui_"+std::to_wstring(GetCurrentProcessId()));
     const auto artifacts = std::filesystem::current_path() / L"gui-test-artifacts";
     HWND window{};
@@ -86,6 +113,7 @@ int main() {
         require_gui(window, "Production window creation failed");
         MoveWindow(window, 0, 0, 1250, 760, TRUE); ShowWindow(window, SW_SHOWNOACTIVATE); pump();
 
+        std::cerr << "STAGE tree expansion\n";
         TreeView_DeleteAllItems(app.tree);
         const auto treeRoot = insert_tree(TVI_ROOT, L"Disk List", {}, true);
         const auto before = insert_tree(treeRoot, L"Drive Before (C:)", root / "before", false);
@@ -110,6 +138,7 @@ int main() {
         TreeView_Expand(app.tree,middle,TVE_COLLAPSE); TreeView_EnsureVisible(app.tree,before); pump();
         Capture collapsed(app.tree); check_label(collapsed,after); check_label(collapsed,last);
 
+        std::cerr << "STAGE result groups\n";
         const auto files = root / "files"; std::filesystem::create_directories(files);
         for (int group=0; group<3; ++group) {
             const int count = group==0 ? 96 : group==1 ? 3 : 2;
@@ -136,12 +165,17 @@ int main() {
         SendMessageW(window,WM_COMMAND,IDM_SORT_NAME,0); SendMessageW(window,WM_COMMAND,IDM_SORT_DESCENDING,0); pump();
         require_gui(checked_paths()==marked,"Sorting moved checkmarks to different files");
         require_gui(app.results.groups[app.rows[0].group].files[app.rows[0].file].path.filename().native().front()==L'c',"Name sort did not reorder groups");
+        std::cerr << "STAGE sorted capture\n";
         Capture sorted(app.resultsView); sorted.save(artifacts/L"groups-sorted.bmp");
+        std::cerr << "STAGE sorted bands\n";
         check_band(sorted,0,peach); check_band(sorted,1,peach);
         check_band(sorted,2,white); check_band(sorted,3,white); check_band(sorted,4,white); check_band(sorted,5,peach);
+        std::cerr << "STAGE captures cleanup\n";
         std::cout << "Native GUI regressions passed: expansion, lower-drive pixels, scrolling, 96-file group, band boundaries, sorting and selected identities\n";
     } catch(const std::exception& error) { std::cerr<<error.what()<<'\n'; result=1; }
+    std::cerr << "STAGE destroy window\n";
     if(window) DestroyWindow(window);
+    std::cerr << "STAGE GDI shutdown\n";
     if(app.gdiplusToken) Gdiplus::GdiplusShutdown(app.gdiplusToken);
     CoUninitialize();
     std::error_code ec; std::filesystem::remove_all(root,ec);
