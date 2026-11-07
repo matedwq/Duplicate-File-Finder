@@ -42,6 +42,26 @@ void pump() {
         if (message.message != WM_QUIT) { TranslateMessage(&message); DispatchMessageW(&message); }
     }
 }
+struct DialogAnswer {
+    inline static DialogAnswer* current{};
+    HWND owner{}; UINT_PTR timer{}; int response{}; bool answered=false, unexpected=false;
+    static void CALLBACK respond(HWND owner, UINT, UINT_PTR timer, DWORD) {
+        if (!current) return;
+        const HWND dialog=GetLastActivePopup(owner);
+        wchar_t klass[32]{}; GetClassNameW(dialog,klass,32);
+        if (dialog==owner || std::wstring(klass)!=L"#32770") return;
+        const bool confirmation=GetDlgItem(dialog,IDYES) && GetDlgItem(dialog,IDNO);
+        const int command=confirmation ? current->response : IDOK;
+        current->unexpected=!confirmation;
+        current->answered=true; KillTimer(owner,timer);
+        PostMessageW(dialog,WM_COMMAND,command,0);
+    }
+    DialogAnswer(HWND window,int answer):owner(window),response(answer) {
+        current=this;timer=SetTimer(owner,0xdfd1,10,respond);
+        require_gui(timer!=0,"Confirmation timer failed");
+    }
+    ~DialogAnswer() { KillTimer(owner,timer);current=nullptr; }
+};
 struct Capture {
     int width{}, height{};
     HDC dc{}; HBITMAP bitmap{}; HGDIOBJ old{}; DWORD* pixels{};
@@ -115,7 +135,10 @@ int main() {
         MoveWindow(window, 0, 0, 1250, 760, TRUE); ShowWindow(window, SW_SHOWNOACTIVATE); pump();
 
         require_gui(SendMessageW(GetDlgItem(window,IDC_ALL_TYPES),BM_GETCHECK,0,0)==BST_CHECKED,"Default: all file types");
-        SendMessageW(window,WM_COMMAND,IDC_NEXT,0); SendMessageW(window,WM_COMMAND,IDC_NEXT,0);
+        SendMessageW(window,WM_COMMAND,IDC_NEXT,0);
+        require_gui(SendMessageW(GetDlgItem(window,IDC_IGNORE_MIN),BM_GETCHECK,0,0)==BST_UNCHECKED,"Default: minimum-size exclusion must be off");
+        require_gui(!IsWindowEnabled(GetDlgItem(window,IDC_MIN_SIZE)),"Minimum-size edit must initially be disabled");
+        SendMessageW(window,WM_COMMAND,IDC_NEXT,0);
         require_gui(SendMessageW(GetDlgItem(window,IDC_IGNORE_NAMES),BM_GETCHECK,0,0)==BST_CHECKED,"Default: ignore names");
         require_gui(SendMessageW(GetDlgItem(window,IDC_IGNORE_DATES),BM_GETCHECK,0,0)==BST_CHECKED,"Default: ignore dates");
         SendMessageW(window,WM_COMMAND,IDC_NEXT,0);
@@ -154,7 +177,7 @@ int main() {
         std::filesystem::create_directories(russianFolder);
         const auto original = russianFolder / std::filesystem::path(u8"Исходный файл ёж.bin");
         const auto duplicate = russianFolder / std::filesystem::path(u8"Другая копия №2.bin");
-        const std::string payload(1024*1024+17,'R');
+        const std::string payload="Small identical contents";
         for(const auto& path : {original,duplicate}) {
             std::ofstream out(path,std::ios::binary); out << payload;
             require_gui(out.good(),"Russian fixture write failed");
@@ -221,6 +244,56 @@ int main() {
         std::cerr << "STAGE sorted bands\n";
         check_band(sorted,0,peach); check_band(sorted,1,peach);
         check_band(sorted,2,white); check_band(sorted,3,white); check_band(sorted,4,white); check_band(sorted,5,peach);
+        std::cerr << "STAGE confirmed deletion and result clearing\n";
+        const auto foundBeforeDelete = duplicate_totals().first;
+        {
+            DialogAnswer answer(window,IDNO);
+            delete_selected();
+            require_gui(answer.answered && !answer.unexpected,"Cancel confirmation was not handled");
+        }
+        require_gui(GetDlgItem(window,IDC_RESULTS) && !app.deletionFinished && app.deletedFiles==0,"Cancel must retain the result list");
+        for(const auto& group:app.results.groups) for(const auto& file:group.files)
+            require_gui(std::filesystem::exists(file.path),"Cancel deleted a file");
+        {
+            DialogAnswer answer(window,IDYES);
+            delete_selected();
+            require_gui(answer.answered && !answer.unexpected,"Deletion confirmation was not handled");
+        }
+        require_gui(app.deletionFinished && app.deletedFiles==98 && app.deleteFailures==0,"Deletion totals incorrect");
+        require_gui(duplicate_totals().first==foundBeforeDelete,"Found count must survive summary transition");
+        require_gui(!app.resultsView && !GetDlgItem(window,IDC_RESULTS) && app.rows.empty() && app.checked.empty(),"Deleted result rows remain actionable");
+        require_gui(GetDlgItem(window,IDC_RESULTS_SUMMARY) && GetDlgItem(window,IDC_SEARCH_AGAIN),"Deletion summary or restart missing");
+        require_gui(!GetDlgItem(window,IDC_DELETE) && !GetDlgItem(window,IDC_SELECT_EACH),"Deletion actions remain after operation");
+        require_gui(GetMenuItemCount(GetMenu(window))==3,"Stale result menus remain after deletion");
+        for(const auto& group:app.results.groups) for(const auto& file:group.files)
+            require_gui(std::filesystem::exists(file.path)==!marked.contains(file.path),"Unexpected file survived or original was removed");
+        MoveWindow(window,0,0,1300,800,TRUE); pump();
+        require_gui(!GetDlgItem(window,IDC_RESULTS),"Resize restored stale results");
+        Capture deletedSummary(window); deletedSummary.save(artifacts/L"deletion-summary.bmp");
+        SendMessageW(window,WM_COMMAND,IDC_SEARCH_AGAIN,0); pump();
+        require_gui(app.page==0 && GetDlgItem(window,IDC_SEARCH),"Search again did not return to wizard");
+
+        std::cerr << "STAGE partial deletion failure\n";
+        const auto partial=root/L"partial-delete"; std::filesystem::create_directories(partial);
+        const auto keep=partial/L"0-keep.bin", remove=partial/L"1-delete.bin", locked=partial/L"2-readonly.bin";
+        for(const auto& file:{keep,remove,locked}) { std::ofstream out(file,std::ios::binary); out<<"same contents"; }
+        struct RestoreAttributes {
+            std::filesystem::path file; DWORD attributes;
+            ~RestoreAttributes() { SetFileAttributesW(file.c_str(),attributes); }
+        } restore{locked,GetFileAttributesW(locked.c_str())};
+        require_gui(SetFileAttributesW(locked.c_str(),restore.attributes|FILE_ATTRIBUTE_READONLY),"Could not create readonly fixture");
+        app.results=dff::find_duplicates({partial},options,cancel);
+        app.resultsStale=false;app.deletionFinished=false;app.deletedFiles=0;app.deleteFailures=0;
+        rebuild_rows();app.page=5;sort_results();make_menu();layout();select_results(IDM_RESULTS_SELECT_EACH);
+        {
+            DialogAnswer answer(window,IDYES);delete_selected();
+            require_gui(answer.answered && !answer.unexpected,"Partial deletion confirmation failed");
+        }
+        require_gui(app.deletedFiles==1 && app.deleteFailures==1 && app.deletionFinished,"Partial deletion failure was not reported");
+        require_gui(!GetDlgItem(window,IDC_RESULTS) && GetDlgItem(window,IDC_RESULTS_SUMMARY),"Partial deletion retained a stale list");
+        require_gui(std::filesystem::exists(keep) && std::filesystem::exists(locked) && !std::filesystem::exists(remove),"Partial deletion changed unexpected files");
+        Capture failedSummary(window);failedSummary.save(artifacts/L"partial-deletion-summary.bmp");
+
         std::cerr << "STAGE captures cleanup\n";
         std::cout << "Native GUI regressions passed: expansion, lower-drive pixels, scrolling, 96-file group, band boundaries, sorting and selected identities\n";
     } catch(const std::exception& error) { std::cerr<<error.what()<<'\n'; result=1; }

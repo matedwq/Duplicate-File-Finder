@@ -70,6 +70,8 @@ struct App {
     int sortColumn = 2;
     bool sortDescending = true;
     std::uint64_t deletedFiles = 0;
+    std::uint64_t deleteFailures = 0;
+    bool deletionFinished = false;
     std::map<std::wstring, int> fileIcons;
     struct ImageAsset { IStream* stream{}; std::unique_ptr<Gdiplus::Bitmap> bitmap; };
     std::map<int, ImageAsset> images;
@@ -90,7 +92,7 @@ struct App {
     int maxUnit = 2;
     std::uint64_t minValue = 1;
     std::uint64_t maxValue = 1;
-    bool filterMinimum = true;
+    bool filterMinimum = false;
     bool filterMaximum = false;
     bool recycle = false;
     dff::Progress progress;
@@ -196,7 +198,7 @@ void make_menu() {
     AppendMenuW(app.menu, MF_POPUP, reinterpret_cast<UINT_PTR>(file), tr(L"File", L"Файл"));
     AppendMenuW(app.menu, MF_POPUP, reinterpret_cast<UINT_PTR>(settings), tr(L"Settings", L"Настройки"));
     AppendMenuW(app.menu, MF_POPUP, reinterpret_cast<UINT_PTR>(help), tr(L"Help", L"Справка"));
-    if (app.page == 5 && !app.results.groups.empty()) {
+    if (app.page == 5 && !app.results.groups.empty() && !app.deletionFinished) {
         HMENU action = CreatePopupMenu();
         AppendMenuW(action, MF_STRING, IDM_RESULTS_SELECT_ALL, tr(L"Select All", L"Выбрать всё"));
         AppendMenuW(action, MF_STRING, IDM_RESULTS_SELECT_NONE, tr(L"Deselect All", L"Отменить выбор"));
@@ -550,7 +552,7 @@ void draw_tree_watermark(HDC dc) {
 }
 
 void sort_results() {
-    if (app.page != 5 || app.working) return;
+    if (app.page != 5 || app.working || app.deletionFinished) return;
     struct MarkedRow { Row row; unsigned char checked; };
     std::vector<MarkedRow> sorted;
     for (std::size_t i = 0; i < app.rows.size(); ++i) sorted.push_back({app.rows[i], app.checked[i]});
@@ -733,10 +735,18 @@ void draw_page() {
         if (app.progress.total) SendMessageW(progress, PBM_SETPOS, app.progress.completed * 1000 / app.progress.total, 0);
     } else if (app.page == 5) {
         for (int id : {618, 616}) ShowWindow(GetDlgItem(app.window, id), SW_HIDE);
-        if (app.results.groups.empty()) {
-            SetWindowTextW(title, tr(L"No Duplicate Files Found", L"Дубликаты не найдены"));
-            set_text(IDC_PAGE_INFO, tr(L"No duplicate files were found in the specified folders. Try changing your search parameters.",
+        if (app.results.groups.empty() || app.deletionFinished) {
+            if (app.deletionFinished) {
+                SetWindowTextW(title, app.deleteFailures ? tr(L"Deletion completed with errors", L"Удаление завершено с ошибками") : tr(L"Deletion completed", L"Удаление завершено"));
+                const auto detail = tr(L"Files deleted: ", L"Удалено файлов: ") + format_count(app.deletedFiles) +
+                    tr(L". Could not delete: ", L". Не удалось удалить: ") + format_count(app.deleteFailures) +
+                    tr(L". Search again to refresh results.", L". Для обновления результатов запустите поиск заново.");
+                set_text(IDC_PAGE_INFO, detail.c_str());
+            } else {
+                SetWindowTextW(title, tr(L"No Duplicate Files Found", L"Дубликаты не найдены"));
+                set_text(IDC_PAGE_INFO, tr(L"No duplicate files were found in the specified folders. Try changing your search parameters.",
                 L"В указанных папках дублирующихся файлов не найдено. Попробуйте изменить параметры поиска."));
+            }
             control(0, L"STATIC", L"", SS_OWNERDRAW, x, y+100, width, 134, IDC_RESULTS_SUMMARY);
         } else {
             for (int id : {IDC_PAGE_TITLE, IDC_PAGE_INFO}) ShowWindow(GetDlgItem(app.window, id), SW_HIDE);
@@ -825,6 +835,8 @@ void begin_scan() {
     app.working = true;
     app.resultsStale = false;
     app.deletedFiles = 0;
+    app.deleteFailures = 0;
+    app.deletionFinished = false;
     app.hintVisible = true;
     app.scanError.clear();
     app.page = 4;
@@ -877,7 +889,7 @@ void on_scan_done() {
 }
 
 void select_results(int mode) {
-    if (app.page != 5) return;
+    if (app.page != 5 || !app.resultsView) return;
     for (std::size_t i = 0; i < app.rows.size(); ++i) {
         const auto row = app.rows[i];
         switch (mode) {
@@ -953,13 +965,18 @@ void delete_selected() {
         }
     }
     app.deletedFiles += removed;
-    const auto message = std::to_wstring(removed) + tr(L" files deleted. Search again to refresh results.",
-                                                     L" файлов удалено. Запустите поиск снова для обновления списка.");
-    MessageBoxW(app.window, message.c_str(), L"Dublicate File Finder", MB_OK | MB_ICONINFORMATION);
-    // The list is deliberately not modified: scanning again is required before further deletion.
-    for (auto& flag : app.checked) flag = 0;
-    EnableWindow(GetDlgItem(app.window, IDC_DELETE), FALSE);
-    if (app.resultsView) ListView_RedrawItems(app.resultsView, 0, static_cast<int>(app.rows.size())-1);
+    app.deleteFailures = selected.size() - removed;
+    app.deletionFinished = true;
+    // Keep the search statistics, but discard every actionable list row. No
+    // stale file can be opened or selected after a completed deletion attempt.
+    app.rows.clear();
+    app.checked.clear();
+    make_menu();
+    layout();
+    const auto status = tr(L"Files deleted: ", L"Удалено файлов: ") + format_count(app.deletedFiles) +
+        tr(L"; failed: ", L"; не удалось: ") + format_count(app.deleteFailures);
+    SendMessageW(app.status, SB_SETTEXTW, 0, reinterpret_cast<LPARAM>(status.c_str()));
+
 }
 
 void results_click(bool doubleClick) {
@@ -1188,9 +1205,9 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM w, LPARAM l) {
         RECT client{}; GetClientRect(window, &client);
         const int divider = left_pane_width();
         RECT body{divider, 0, client.right, client.bottom-22}; FillRect(dc, &body, app.background);
-        if (app.page == 5 && app.results.groups.empty()) draw_resource(dc, IDR_PAGE_WATERMARK, client.right-571, client.bottom-22-397);
+        if (app.page == 5 && (app.results.groups.empty() || app.deletionFinished)) draw_resource(dc, IDR_PAGE_WATERMARK, client.right-571, client.bottom-22-397);
         gradient(dc, {divider+3, 0, client.right, 30}, RGB(245,249,253), RGB(207,222,239));
-        if (app.page < 5 || !app.results.groups.empty()) {
+        if (app.page < 5 || (!app.results.groups.empty() && !app.deletionFinished)) {
             RECT footer{divider+3, client.bottom-71, client.right, client.bottom-22}; FillRect(dc, &footer, GetSysColorBrush(COLOR_3DFACE));
             RECT line{divider+3, client.bottom-72, client.right, client.bottom-71}; FillRect(dc, &line, GetSysColorBrush(COLOR_3DSHADOW));
         }
