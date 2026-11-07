@@ -10,6 +10,7 @@
 #include <climits>
 #include <cstdint>
 #include <cstdlib>
+#include <cwchar>
 #include <filesystem>
 #include <memory>
 #include <string>
@@ -169,6 +170,16 @@ void make_menu() {
     AppendMenuW(app.menu, MF_POPUP, reinterpret_cast<UINT_PTR>(help), tr(L"Help", L"Справка"));
     SetMenu(app.window, app.menu);
     DrawMenuBar(app.window);
+    if (app.tree) {
+        auto root = TreeView_GetRoot(app.tree);
+        if (root) {
+            TVITEMW item{};
+            item.hItem = root;
+            item.mask = TVIF_TEXT;
+            item.pszText = const_cast<LPWSTR>(tr(L"Computer", L"Компьютер"));
+            TreeView_SetItem(app.tree, &item);
+        }
+    }
 }
 
 HTREEITEM insert_tree(HTREEITEM parent, const std::wstring& title, const std::filesystem::path& path, bool placeholder) {
@@ -595,8 +606,13 @@ INT_PTR CALLBACK settings_proc(HWND dialog, UINT message, WPARAM w, LPARAM) {
     switch (message) {
     case WM_INITDIALOG: {
         SetWindowTextW(dialog, tr(L"Program Settings", L"Настройки программы"));
+        SetDlgItemTextW(dialog, IDC_SETTINGS_GENERAL, tr(L"General", L"Общие"));
         SetDlgItemTextW(dialog, IDC_SETTINGS_LANGUAGE_TEXT, tr(L"Language:", L"Язык интерфейса:"));
         SetDlgItemTextW(dialog, IDC_SETTINGS_WORKERS_TEXT, tr(L"Worker threads (1-128):", L"Рабочие потоки (1–128):"));
+        SetDlgItemTextW(dialog, IDC_SETTINGS_NOTE,
+            tr(L"Thread count affects file reading and comparison speed.",
+               L"Количество потоков влияет на скорость чтения и сравнения файлов."));
+        SetDlgItemTextW(dialog, IDCANCEL, tr(L"Cancel", L"Отмена"));
         HWND language = GetDlgItem(dialog, IDC_LANGUAGE);
         SendMessageW(language, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Русский"));
         SendMessageW(language, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"English"));
@@ -631,6 +647,9 @@ INT_PTR CALLBACK settings_proc(HWND dialog, UINT message, WPARAM w, LPARAM) {
 INT_PTR CALLBACK about_proc(HWND dialog, UINT message, WPARAM w, LPARAM) {
     if (message == WM_INITDIALOG) {
         SetWindowTextW(dialog, tr(L"About", L"О программе"));
+        SetDlgItemTextW(dialog, IDC_ABOUT_DESCRIPTION,
+            tr(L"Independent duplicate file finder for Windows x64",
+               L"Независимая программа поиска дубликатов для Windows x64"));
         return TRUE;
     }
     if (message == WM_COMMAND && (LOWORD(w) == IDOK || LOWORD(w) == IDCANCEL)) {
@@ -662,9 +681,26 @@ void fill_virtual_row(NMLVDISPINFOW* info) {
     if (info->item.mask & LVIF_TEXT) {
         static thread_local std::wstring buffer;
         switch (info->item.iSubItem) {
-        case 0: buffer = file.path.filename().wstring(); break;
+        case 0:
+            buffer = file.path.filename().wstring();
+            if (row.file == 0) buffer = L"[" + std::to_wstring(row.group+1) + L"] " + buffer;
+            break;
         case 1: buffer = file.path.parent_path().wstring(); break;
         case 2: buffer = std::to_wstring(file.size); break;
+        case 3: {
+            WIN32_FILE_ATTRIBUTE_DATA attributes{};
+            FILETIME localTime{};
+            SYSTEMTIME time{};
+            if (GetFileAttributesExW(file.path.c_str(), GetFileExInfoStandard, &attributes) &&
+                FileTimeToLocalFileTime(&attributes.ftLastWriteTime, &localTime) &&
+                FileTimeToSystemTime(&localTime, &time)) {
+                wchar_t date[40]{};
+                swprintf_s(date, L"%02u.%02u.%04u %02u:%02u", time.wDay, time.wMonth,
+                           time.wYear, time.wHour, time.wMinute);
+                buffer = date;
+            } else buffer.clear();
+            break;
+        }
         default: buffer.clear(); break;
         }
         info->item.pszText = buffer.data();
