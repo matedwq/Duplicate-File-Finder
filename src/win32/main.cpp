@@ -1336,16 +1336,27 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM w, LPARAM l) {
         return 0;
     case WM_DESTROY:
         if (app.worker.joinable()) app.worker.join();
-        if (app.titleFont) DeleteObject(app.titleFont);
-        if (app.boldFont) DeleteObject(app.boldFont);
-        if (app.font) DeleteObject(app.font);
-        if (app.background) DeleteObject(app.background);
-        for (auto& [id, asset] : app.images) { asset.bitmap.reset(); if (asset.stream) asset.stream->Release(); }
-        app.images.clear();
         PostQuitMessage(0);
         return 0;
     }
     return DefWindowProcW(window, message, w, l);
+}
+
+void release_application_resources() {
+    // WM_DESTROY precedes destruction of all child controls on Windows. Keep
+    // fonts and cached images alive until DestroyWindow has fully returned;
+    // a child can still paint and recreate cache entries during teardown.
+    for (const auto bitmap : app.pageIcons) DeleteObject(bitmap);
+    app.pageIcons.clear();
+    if (app.titleFont) DeleteObject(std::exchange(app.titleFont, nullptr));
+    if (app.boldFont) DeleteObject(std::exchange(app.boldFont, nullptr));
+    if (app.font) DeleteObject(std::exchange(app.font, nullptr));
+    if (app.background) DeleteObject(std::exchange(app.background, nullptr));
+    for (auto& [id, asset] : app.images) {
+        asset.bitmap.reset();
+        if (asset.stream) { asset.stream->Release(); asset.stream = nullptr; }
+    }
+    app.images.clear();
 }
 
 } // namespace
@@ -1386,6 +1397,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
         TranslateMessage(&message);
         DispatchMessageW(&message);
     }
+    release_application_resources();
     Gdiplus::GdiplusShutdown(app.gdiplusToken);
     CoUninitialize();
     return static_cast<int>(message.wParam);

@@ -175,6 +175,8 @@ int main() {
     } catch(const std::exception& error) { std::cerr<<error.what()<<'\n'; result=1; }
     std::cerr << "STAGE destroy window\n";
     if(window) DestroyWindow(window);
+    release_application_resources();
+    require_gui(app.images.empty(), "Image cache survived window teardown");
     std::cerr << "STAGE GDI shutdown\n";
     if(app.gdiplusToken) Gdiplus::GdiplusShutdown(app.gdiplusToken);
     CoUninitialize();
