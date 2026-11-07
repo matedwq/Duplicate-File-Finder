@@ -15,6 +15,10 @@
 #include <cwchar>
 #include <filesystem>
 #include <memory>
+#include <map>
+#include <numeric>
+#include <sstream>
+#include <iomanip>
 #include <string>
 #include <thread>
 #include <utility>
@@ -32,7 +36,7 @@ namespace {
 constexpr UINT WM_SCAN_PROGRESS = WM_APP + 1;
 constexpr UINT WM_SCAN_DONE = WM_APP + 2;
 constexpr int footerHeight = 61;
-constexpr COLORREF blue = RGB(34, 91, 142);
+constexpr COLORREF blue = RGB(54, 93, 172);
 constexpr COLORREF treeBackground = RGB(240, 245, 253);
 constexpr wchar_t className[] = L"DublicateFileFinderWindow";
 
@@ -44,6 +48,7 @@ struct TreeNode {
 struct Row {
     std::size_t group = 0;
     std::size_t file = 0;
+    bool tinted = false;
 };
 
 struct App {
@@ -54,12 +59,20 @@ struct App {
     HWND resultsView{};
     HFONT font{};
     HFONT titleFont{};
+    HFONT boldFont{};
     HBRUSH background{};
     HMENU menu{};
     std::vector<HWND> controls;
     bool buildingPage = false;
     std::vector<HBITMAP> pageIcons;
-    int paneWidth = 200;
+    int paneWidth = 520;
+    bool hintVisible = true;
+    int sortColumn = 2;
+    bool sortDescending = true;
+    std::uint64_t deletedFiles = 0;
+    std::map<std::wstring, int> fileIcons;
+    struct ImageAsset { IStream* stream{}; std::unique_ptr<Gdiplus::Bitmap> bitmap; };
+    std::map<int, ImageAsset> images;
     bool draggingSplitter = false;
     bool resultsStale = false;
     std::string scanError;
@@ -161,9 +174,9 @@ void load_settings() {
     wchar_t language[8]{};
     GetPrivateProfileStringW(L"General", L"Language", L"ru", language, 8, app.settingsFile.c_str());
     app.russian = _wcsicmp(language, L"en") != 0;
-    // Defaults from the supplied 5.3.0.5 form resources.
-    app.options.fileTypeFilter = true;
-    app.options.fileTypes = dff::all_types;
+    // Runtime defaults shown in the reference screenshots.
+    app.options.fileTypeFilter = false;
+    app.options.fileTypes = dff::images;
     app.options.workers = std::clamp<unsigned>(GetPrivateProfileIntW(L"General", L"Workers", 4, app.settingsFile.c_str()), 1, 128);
 }
 
@@ -183,7 +196,7 @@ void make_menu() {
     AppendMenuW(app.menu, MF_POPUP, reinterpret_cast<UINT_PTR>(file), tr(L"File", L"Файл"));
     AppendMenuW(app.menu, MF_POPUP, reinterpret_cast<UINT_PTR>(settings), tr(L"Settings", L"Настройки"));
     AppendMenuW(app.menu, MF_POPUP, reinterpret_cast<UINT_PTR>(help), tr(L"Help", L"Справка"));
-    if (app.page == 5) {
+    if (app.page == 5 && !app.results.groups.empty()) {
         HMENU action = CreatePopupMenu();
         AppendMenuW(action, MF_STRING, IDM_RESULTS_SELECT_ALL, tr(L"Select All", L"Выбрать всё"));
         AppendMenuW(action, MF_STRING, IDM_RESULTS_SELECT_NONE, tr(L"Deselect All", L"Отменить выбор"));
@@ -195,7 +208,16 @@ void make_menu() {
         AppendMenuW(action, MF_STRING, IDM_RESULTS_OPEN, tr(L"Open", L"Открыть"));
         AppendMenuW(action, MF_STRING, IDM_RESULTS_FOLDER, tr(L"Explore Folder", L"Просмотреть папку..."));
         AppendMenuW(action, MF_STRING, IDM_RESULTS_PROPERTIES, tr(L"Properties", L"Свойства"));
-        InsertMenuW(app.menu, 1, MF_BYPOSITION | MF_POPUP, reinterpret_cast<UINT_PTR>(action), tr(L"Action", L"Действие"));
+        InsertMenuW(app.menu, 2, MF_BYPOSITION | MF_POPUP, reinterpret_cast<UINT_PTR>(action), tr(L"Action", L"Действие"));
+        HMENU view = CreatePopupMenu(), sort = CreatePopupMenu();
+        const wchar_t* en[] = {L"Name", L"Path", L"Size", L"Date"};
+        const wchar_t* ru[] = {L"Имени", L"Пути", L"Размеру", L"Дате изменения"};
+        for (int i = 0; i < 4; ++i) AppendMenuW(sort, MF_STRING | (app.sortColumn == i ? MF_CHECKED : 0), IDM_SORT_NAME+i, app.russian ? ru[i] : en[i]);
+        AppendMenuW(sort, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(sort, MF_STRING | (!app.sortDescending ? MF_CHECKED : 0), IDM_SORT_ASCENDING, tr(L"Ascending", L"По возрастанию"));
+        AppendMenuW(sort, MF_STRING | (app.sortDescending ? MF_CHECKED : 0), IDM_SORT_DESCENDING, tr(L"Descending", L"По убыванию"));
+        AppendMenuW(view, MF_POPUP, reinterpret_cast<UINT_PTR>(sort), tr(L"Sort by", L"Сортировать по"));
+        InsertMenuW(app.menu, 3, MF_BYPOSITION | MF_POPUP, reinterpret_cast<UINT_PTR>(view), tr(L"View", L"Вид"));
     }
     SetMenu(app.window, app.menu);
     DrawMenuBar(app.window);
@@ -224,10 +246,10 @@ HTREEITEM insert_tree(HTREEITEM parent, const std::wstring& title, const std::fi
     item.item.cChildren = 1;
     SHFILEINFOW shellInfo{};
     if (!path.empty() && SHGetFileInfoW(path.c_str(), FILE_ATTRIBUTE_DIRECTORY,
-            &shellInfo, sizeof(shellInfo), SHGFI_SYSICONINDEX | SHGFI_SMALLICON | SHGFI_USEFILEATTRIBUTES)) {
+            &shellInfo, sizeof(shellInfo), SHGFI_SYSICONINDEX | SHGFI_SMALLICON | (path == path.root_path() ? 0 : SHGFI_USEFILEATTRIBUTES))) {
         item.item.iImage = item.item.iSelectedImage = shellInfo.iIcon;
     } else {
-        item.item.iImage = item.item.iSelectedImage = 0;
+        item.item.iImage = item.item.iSelectedImage = I_IMAGENONE;
     }
     return TreeView_InsertItem(app.tree, &item);
 }
@@ -252,7 +274,7 @@ void load_children(HTREEITEM parent) {
 
 void create_tree() {
     app.tree = CreateWindowExW(0, WC_TREEVIEWW, L"",
-        WS_CHILD | WS_VISIBLE | WS_TABSTOP | TVS_HASLINES | TVS_LINESATROOT |
+        WS_CHILD | WS_VISIBLE | WS_TABSTOP | TVS_LINESATROOT |
         TVS_HASBUTTONS | TVS_CHECKBOXES | TVS_SHOWSELALWAYS,
         0, 0, left_pane_width()-1, 460, app.window, reinterpret_cast<HMENU>(IDC_TREE), app.instance, nullptr);
     SendMessageW(app.tree, WM_SETFONT, reinterpret_cast<WPARAM>(app.font), TRUE);
@@ -271,12 +293,12 @@ void create_tree() {
             if (type != DRIVE_FIXED && type != DRIVE_REMOVABLE && type != DRIVE_REMOTE) continue;
             wchar_t label[256]{};
             GetVolumeInformationW(p, label, 256, nullptr, nullptr, nullptr, nullptr, 0);
-            std::wstring title = label[0] ? std::wstring(label)+L" ("+p+L")" : p;
+            std::wstring title = (label[0] ? std::wstring(label) : std::wstring(tr(L"Local Disk", L"Локальный диск"))) + L" (" + std::wstring(p, 2) + L")";
             insert_tree(root, title, p, false);
         }
     }
     TreeView_Expand(app.tree, root, TVE_EXPAND);
-    TreeView_SetItemState(app.tree, root, 0, TVIS_STATEIMAGEMASK);
+
 }
 
 void collect_checked(HTREEITEM parent, std::vector<std::filesystem::path>& output) {
@@ -344,13 +366,14 @@ void sync_page() {
 RECT center_rect() {
     RECT client{};
     GetClientRect(app.window, &client);
-    return {left_pane_width() + 38, 55, client.right - 35, client.bottom - footerHeight - 8};
+    return {left_pane_width() + 38, 63, client.right - 35, client.bottom - footerHeight - 8};
 }
 
 void list_result_columns(HWND view) {
     const wchar_t* namesEn[] = {L"Name", L"Path", L"Size", L"Last Modified"};
-    const wchar_t* namesRu[] = {L"Имя", L"Путь", L"Размер", L"Изменён"};
-    const int widths[] = {224, 280, 100, 130};
+    const wchar_t* namesRu[] = {L"Имя", L"Путь", L"Размер", L"В последний раз изменён"};
+    RECT bounds{}; GetClientRect(view, &bounds);
+    const int widths[] = {200, static_cast<int>(std::max(150L, bounds.right-467)), 100, 150};
     for (int i = 0; i < 4; ++i) {
         LVCOLUMNW col{};
         col.mask = LVCF_TEXT | LVCF_WIDTH | LVCF_SUBITEM;
@@ -358,6 +381,12 @@ void list_result_columns(HWND view) {
         col.cx = widths[i];
         col.iSubItem = i;
         ListView_InsertColumn(view, i, &col);
+        HDITEMW header{}; header.mask = HDI_FORMAT;
+        if (Header_GetItem(ListView_GetHeader(view), i, &header)) {
+            header.fmt &= ~(HDF_SORTUP | HDF_SORTDOWN);
+            if (i == app.sortColumn) header.fmt |= app.sortDescending ? HDF_SORTDOWN : HDF_SORTUP;
+            Header_SetItem(ListView_GetHeader(view), i, &header);
+        }
     }
 }
 
@@ -365,8 +394,191 @@ void rebuild_rows() {
     app.rows.clear();
     for (std::size_t i = 0; i < app.results.groups.size(); ++i)
         for (std::size_t j = 0; j < app.results.groups[i].files.size(); ++j)
-            app.rows.push_back({i, j});
+            app.rows.push_back({i, j, (i % 2) != 0});
     app.checked.assign(app.rows.size(), 0);
+}
+
+std::wstring format_size(std::uint64_t bytes) {
+    static const wchar_t* units[] = {L"B", L"KB", L"MB", L"GB", L"TB", L"PB"};
+    double value = static_cast<double>(bytes);
+    int unit = 0;
+    while (value >= 1024 && unit < 5) { value /= 1024; ++unit; }
+    std::wostringstream out;
+    out.imbue(std::locale::classic());
+    if (unit) out << std::fixed << std::setprecision(2) << value;
+    else out << bytes;
+    auto number = out.str();
+    if (app.russian) std::replace(number.begin(), number.end(), L'.', L',');
+    return number + L" " + units[unit];
+}
+
+std::wstring format_count(std::uint64_t count) {
+    auto text = std::to_wstring(count);
+    for (std::size_t i = text.size(); i > 3; i -= 3) text.insert(i-3, 1, L' ');
+    return text;
+}
+
+std::pair<std::uint64_t, std::uint64_t> duplicate_totals() {
+    std::uint64_t count = 0, bytes = 0;
+    // Called on the GUI thread only after the worker has joined.
+    for (const auto& group : app.results.groups) {
+        count += group.files.size()-1;
+        bytes += group.size * (group.files.size()-1);
+    }
+    return {count, bytes};
+}
+
+void draw_resource(HDC dc, int id, int x, int y, int width = 0, int height = 0) {
+    auto [it, inserted] = app.images.try_emplace(id);
+    auto& asset = it->second;
+    if (inserted) {
+        const auto resource = FindResourceW(app.instance, MAKEINTRESOURCEW(id), RT_RCDATA);
+        if (resource) {
+            const auto size = SizeofResource(app.instance, resource);
+            auto bytes = static_cast<const BYTE*>(LockResource(LoadResource(app.instance, resource)));
+            asset.stream = SHCreateMemStream(bytes, size);
+            if (asset.stream) asset.bitmap = std::make_unique<Gdiplus::Bitmap>(asset.stream);
+        }
+    }
+    if (!asset.bitmap || asset.bitmap->GetLastStatus() != Gdiplus::Ok) return;
+    if (!width) width = static_cast<int>(asset.bitmap->GetWidth());
+    if (!height) height = static_cast<int>(asset.bitmap->GetHeight());
+    Gdiplus::Graphics graphics(dc);
+    graphics.DrawImage(asset.bitmap.get(), x, y, width, height);
+}
+
+void gradient(HDC dc, RECT rect, COLORREF top, COLORREF bottom) {
+    TRIVERTEX vertices[2] = {
+        {rect.left, rect.top, static_cast<COLOR16>(GetRValue(top)<<8), static_cast<COLOR16>(GetGValue(top)<<8), static_cast<COLOR16>(GetBValue(top)<<8), 0xffff},
+        {rect.right, rect.bottom, static_cast<COLOR16>(GetRValue(bottom)<<8), static_cast<COLOR16>(GetGValue(bottom)<<8), static_cast<COLOR16>(GetBValue(bottom)<<8), 0xffff}
+    };
+    GRADIENT_RECT mesh{0, 1};
+    GradientFill(dc, vertices, 2, &mesh, 1, GRADIENT_FILL_RECT_V);
+}
+
+void draw_classic_control(DRAWITEMSTRUCT* item) {
+    const auto dc = item->hDC;
+    RECT rect = item->rcItem;
+    SetBkMode(dc, TRANSPARENT);
+    auto oldFont = SelectObject(dc, app.font);
+    SetTextColor(dc, GetSysColor(COLOR_WINDOWTEXT));
+    if (item->CtlID == IDC_SECTION_BAR) {
+        FillRect(dc, &rect, GetSysColorBrush(COLOR_3DFACE));
+        RECT edge{rect.left, rect.bottom-1, rect.right, rect.bottom};
+        FillRect(dc, &edge, GetSysColorBrush(COLOR_3DSHADOW));
+    } else if (item->CtlID == IDC_SEARCH_AGAIN) {
+        gradient(dc, rect, RGB(242, 247, 252), RGB(207, 222, 238));
+        draw_resource(dc, IDR_SEARCH_AGAIN, 9, 5);
+        rect.left += 29;
+        DrawTextW(dc, tr(L"Search Again", L"Искать снова"), -1, &rect, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        if (item->itemState & ODS_FOCUS) DrawFocusRect(dc, &item->rcItem);
+    } else if (item->CtlID == IDC_CLOSE_HINT) {
+        HBRUSH brush = CreateSolidBrush(RGB(255, 255, 243)); FillRect(dc, &rect, brush); DeleteObject(brush);
+        draw_resource(dc, IDR_HINT_CLOSE, 1, 1);
+    } else if (item->CtlID == IDC_RESULTS_HINT) {
+        HBRUSH brush = CreateSolidBrush(RGB(255, 255, 243)); FillRect(dc, &rect, brush); DeleteObject(brush);
+        draw_resource(dc, IDR_HINT_INFO, 16, (rect.bottom-36)/2);
+        const auto [count, bytes] = duplicate_totals();
+        auto text = app.russian ? L"Найдено " + format_count(count) + L" дубликатов (" + format_size(bytes) + L"). Вы можете выбрать и удалить один или более дубликатов в каждой группе, оставив как минимум один (главный) файл в каждой группе."
+            : L"Found " + format_count(count) + L" duplicates (" + format_size(bytes) + L"). Select and delete one or more duplicates in each group, leaving at least one original file in every group.";
+        rect.left = 82; rect.right -= 26; rect.top = 14; rect.bottom -= 6;
+        DrawTextW(dc, text.c_str(), -1, &rect, DT_LEFT | DT_WORDBREAK | DT_NOPREFIX);
+    } else if (item->CtlID == IDC_RESULTS_SUMMARY) {
+        RECT header{0, 0, rect.right, 26};
+        gradient(dc, header, RGB(73, 153, 239), RGB(48, 128, 211));
+        HBRUSH arrow = CreateSolidBrush(RGB(48, 128, 211));
+        auto oldBrush = SelectObject(dc, arrow); auto oldPen = SelectObject(dc, GetStockObject(NULL_PEN));
+        POINT points[] = {{18,25},{34,25},{26,33}}; Polygon(dc, points, 3);
+        SelectObject(dc, oldBrush); SelectObject(dc, oldPen); DeleteObject(arrow);
+        SetTextColor(dc, RGB(255,255,255)); header.left += 12;
+        SelectObject(dc, app.boldFont);
+        DrawTextW(dc, tr(L"Results", L"Результаты"), -1, &header, DT_SINGLELINE | DT_VCENTER);
+        SelectObject(dc, app.font);
+        const auto [count, bytes] = duplicate_totals();
+        const std::wstring values[] = {format_count(app.results.examined), format_count(count), format_count(app.deletedFiles)};
+        const wchar_t* en[] = {L"Files scanned", L"Duplicates found", L"Duplicates deleted"};
+        const wchar_t* ru[] = {L"Просканировано файлов", L"Найдено дубликатов", L"Удалено дубликатов"};
+        for (int i = 0; i < 3; ++i) {
+            RECT row{0, 51+i*27, rect.right, 78+i*27};
+            HBRUSH brush = CreateSolidBrush(i%2 ? RGB(255,255,255) : RGB(229,239,251));
+            FillRect(dc, &row, brush); DeleteObject(brush);
+            SetTextColor(dc, RGB(0,0,0)); row.left = 25;
+            DrawTextW(dc, app.russian ? ru[i] : en[i], -1, &row, DT_SINGLELINE | DT_VCENTER);
+            row.left = 215;
+            SelectObject(dc, app.boldFont);
+            DrawTextW(dc, values[i].c_str(), -1, &row, DT_SINGLELINE | DT_VCENTER);
+            SelectObject(dc, app.font);
+        }
+    }
+    SelectObject(dc, oldFont);
+}
+
+void draw_tree_watermark(HDC dc) {
+    RECT rect{}; GetClientRect(app.tree, &rect);
+    int contentBottom = 0;
+    for (auto node = TreeView_GetFirstVisible(app.tree); node; node = TreeView_GetNextVisible(app.tree, node)) {
+        RECT row{};
+        if (!TreeView_GetItemRect(app.tree, node, &row, FALSE)) break;
+        contentBottom = row.bottom;
+        if (row.bottom >= rect.bottom) return;
+    }
+    const int saved = SaveDC(dc);
+    IntersectClipRect(dc, 0, contentBottom, rect.right, rect.bottom);
+    HBRUSH background = CreateSolidBrush(treeBackground); FillRect(dc, &rect, background); DeleteObject(background);
+    draw_resource(dc, IDR_TREE_BACKGROUND, rect.right-218, rect.bottom-300);
+    RestoreDC(dc, saved);
+}
+
+void sort_results() {
+    if (app.page != 5 || app.working) return;
+    struct MarkedRow { Row row; unsigned char checked; };
+    std::vector<MarkedRow> sorted;
+    for (std::size_t i = 0; i < app.rows.size(); ++i) sorted.push_back({app.rows[i], app.checked[i]});
+    auto compare = [&](const dff::File& a, const dff::File& b) {
+        if (app.sortColumn == 2 && a.size != b.size) return a.size < b.size ? -1 : 1;
+        if (app.sortColumn == 3 && a.modified != b.modified) return a.modified < b.modified ? -1 : 1;
+        if (app.sortColumn < 2) {
+            const auto left = app.sortColumn == 0 ? a.path.filename().wstring() : a.path.parent_path().wstring();
+            const auto right = app.sortColumn == 0 ? b.path.filename().wstring() : b.path.parent_path().wstring();
+            const int value = _wcsicmp(left.c_str(), right.c_str()); if (value) return value;
+        }
+        return a.path < b.path ? -1 : a.path > b.path ? 1 : 0;
+    };
+    std::stable_sort(sorted.begin(), sorted.end(), [&](const MarkedRow& a, const MarkedRow& b) {
+        int order;
+        if (a.row.group != b.row.group) {
+            order = compare(app.results.groups[a.row.group].files.front(), app.results.groups[b.row.group].files.front());
+            if (!order) order = a.row.group < b.row.group ? -1 : 1;
+        } else order = compare(app.results.groups[a.row.group].files[a.row.file], app.results.groups[b.row.group].files[b.row.file]);
+        return app.sortDescending ? order > 0 : order < 0;
+    });
+    bool tinted = false;
+    for (std::size_t i = 0; i < sorted.size(); ++i) {
+        if (i && sorted[i].row.group != sorted[i-1].row.group) tinted = !tinted;
+        app.rows[i] = sorted[i].row; app.rows[i].tinted = tinted; app.checked[i] = sorted[i].checked;
+    }
+    if (app.resultsView) InvalidateRect(app.resultsView, nullptr, FALSE);
+}
+
+void selection_popup(HWND anchor) {
+    RECT rect{}; GetWindowRect(anchor, &rect);
+    HMENU menu = CreatePopupMenu();
+    AppendMenuW(menu, MF_STRING, IDM_RESULTS_SELECT_ALL, tr(L"Select All", L"Выбрать всё"));
+    AppendMenuW(menu, MF_STRING, IDM_RESULTS_SELECT_NONE, tr(L"Deselect All", L"Отменить выбор"));
+    AppendMenuW(menu, MF_STRING, IDM_RESULTS_SELECT_INVERT, tr(L"Invert Selection", L"Инвертировать выбор"));
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING, IDM_RESULTS_SELECT_EACH, tr(L"Select All Duplicates in Each Group", L"Выбрать все дубликаты в каждой группе"));
+    TrackPopupMenu(menu, TPM_LEFTALIGN | TPM_TOPALIGN, rect.left, rect.bottom, 0, app.window, nullptr);
+    DestroyMenu(menu);
+}
+
+void delete_popup(HWND anchor) {
+    RECT rect{}; GetWindowRect(anchor, &rect);
+    HMENU menu = CreatePopupMenu();
+    AppendMenuW(menu, MF_STRING | (app.recycle ? MF_CHECKED : 0), IDM_DELETE_RECYCLE, tr(L"To Recycle Bin", L"В корзину"));
+    AppendMenuW(menu, MF_STRING | (!app.recycle ? MF_CHECKED : 0), IDM_DELETE_PERMANENT, tr(L"Permanently", L"Безвозвратно"));
+    TrackPopupMenu(menu, TPM_LEFTALIGN | TPM_TOPALIGN, rect.left, rect.bottom, 0, app.window, nullptr);
+    DestroyMenu(menu);
 }
 
 void draw_page() {
@@ -377,6 +589,10 @@ void draw_page() {
     for (const HBITMAP icon : app.pageIcons) DeleteObject(icon);
     app.pageIcons.clear();
     app.resultsView = nullptr;
+    EnableWindow(app.tree, app.page < 4);
+    TreeView_SetTextColor(app.tree, app.page < 4 ? RGB(37,45,54) : GetSysColor(COLOR_GRAYTEXT));
+    RECT toolbarClient{}; GetClientRect(app.window, &toolbarClient);
+    if (app.page == 5) control(0, L"BUTTON", tr(L"Search Again", L"Искать снова"), BS_OWNERDRAW | WS_TABSTOP, left_pane_width()+4, 2, 120, 26, IDC_SEARCH_AGAIN);
     const auto rect = center_rect();
     const int x = rect.left, y = rect.top, width = std::max(360L, rect.right-rect.left);
     const wchar_t* titleEn[] = {
@@ -434,34 +650,35 @@ void draw_page() {
         L"Найденные одинаковые файлы:"
     };
     control(0, L"STATIC", app.russian ? subtitleRu[app.page] : subtitleEn[app.page],
-            SS_LEFT, x, y+92, width, 17, 618);
-    control(0, L"STATIC", L"", SS_ETCHEDHORZ, x, y+112, width-1, 2, 616);
+            SS_LEFT, x, y+110, width, 17, 618);
+    control(0, L"STATIC", L"", SS_ETCHEDHORZ, x, y+124, width-1, 2, 616);
 
+    if (app.page < 4) control(0, L"STATIC", L"", SS_OWNERDRAW, x, y+132, width-1, 13, IDC_SECTION_BAR);
     if (app.page == 0) {
-        checked(button(IDC_ALL_TYPES, L"Look for all file types", L"Среди файлов всех типов", x+20, y+158, width-35, 17, BS_AUTORADIOBUTTON | WS_GROUP), !app.options.fileTypeFilter);
-        checked(button(IDC_SOME_TYPES, L"Look for these file types only", L"Среди только этих типов файлов", x+20, y+190, width-35, 17, BS_AUTORADIOBUTTON), app.options.fileTypeFilter);
+        checked(button(IDC_ALL_TYPES, L"Look for all file types", L"Среди файлов всех типов", x+20, y+178, width-35, 17, BS_AUTORADIOBUTTON | WS_GROUP), !app.options.fileTypeFilter);
+        checked(button(IDC_SOME_TYPES, L"Look for these file types only", L"Среди только этих типов файлов", x+20, y+210, width-35, 17, BS_AUTORADIOBUTTON), app.options.fileTypeFilter);
         const int ids[] = {IDC_TYPE_IMAGES, IDC_TYPE_AUDIO, IDC_TYPE_VIDEO, IDC_TYPE_ARCHIVES, IDC_TYPE_APPS};
         const wchar_t* en[] = {L"Images", L"Audio files", L"Video files", L"Archives", L"Applications"};
         const wchar_t* ru[] = {L"Рисунки", L"Аудио файлы", L"Видео файлы", L"Архивы", L"Приложения"};
         for (int i = 0; i < 5; ++i) {
-            add_type_icon(i, x+35, y+221+i*24);
-            HWND h = button(ids[i], en[i], ru[i], x+57, y+221+i*24, 255, 17);
+            add_type_icon(i, x+35, y+241+i*24);
+            HWND h = button(ids[i], en[i], ru[i], x+57, y+241+i*24, 255, 17);
             checked(h, (app.options.fileTypes & (1U << i)) != 0);
             EnableWindow(h, app.options.fileTypeFilter);
         }
     } else if (app.page == 1) {
-        HWND lo = button(IDC_IGNORE_MIN, L"Ignore files smaller than", L"Игнорировать файлы, размер которых менее", x+20, y+158, 281, 17);
+        HWND lo = button(IDC_IGNORE_MIN, L"Ignore files smaller than", L"Игнорировать файлы, размер которых менее", x+20, y+178, 281, 17);
         checked(lo, app.filterMinimum);
         HWND min = control(WS_EX_CLIENTEDGE, L"EDIT", std::to_wstring(app.minValue).c_str(), WS_BORDER | ES_NUMBER | WS_TABSTOP,
-                            x+307, y+158, 81, 21, IDC_MIN_SIZE);
+                            x+307, y+178, 81, 21, IDC_MIN_SIZE);
         HWND minUnit = control(0, WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP,
-                            x+410, y+158, 65, 100, IDC_MIN_UNIT);
-        HWND hi = button(IDC_IGNORE_MAX, L"Ignore files larger than", L"Игнорировать файлы, размер которых более", x+20, y+228, 281, 17);
+                            x+410, y+178, 65, 100, IDC_MIN_UNIT);
+        HWND hi = button(IDC_IGNORE_MAX, L"Ignore files larger than", L"Игнорировать файлы, размер которых более", x+20, y+248, 281, 17);
         checked(hi, app.filterMaximum);
         HWND max = control(WS_EX_CLIENTEDGE, L"EDIT", std::to_wstring(app.maxValue).c_str(), WS_BORDER | ES_NUMBER | WS_TABSTOP,
-                            x+307, y+228, 81, 21, IDC_MAX_SIZE);
+                            x+307, y+248, 81, 21, IDC_MAX_SIZE);
         HWND maxUnit = control(0, WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP,
-                            x+410, y+228, 65, 100, IDC_MAX_UNIT);
+                            x+410, y+248, 65, 100, IDC_MAX_UNIT);
         for (const HWND combo : {minUnit, maxUnit}) {
             for (const wchar_t* unit : {tr(L"Bytes", L"Байт"), tr(L"KB", L"КБ"), tr(L"MB", L"МБ"), tr(L"GB", L"ГБ")}) SendMessageW(combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(unit));
         }
@@ -469,73 +686,74 @@ void draw_page() {
         SendMessageW(maxUnit, CB_SETCURSEL, app.maxUnit, 0);
         EnableWindow(min, app.filterMinimum); EnableWindow(minUnit, app.filterMinimum);
         EnableWindow(max, app.filterMaximum); EnableWindow(maxUnit, app.filterMaximum);
-        control(0, L"STATIC", tr(L"If this option is enabled, duplicates search will only look at files larger than the size specified above.", L"Если опция включена, то поиск дубликатов будет производиться среди файлов, размеры которых больше указанного выше размера."), SS_LEFT, x+38, y+188, width-76, 30, 612);
-        control(0, L"STATIC", tr(L"If this option is enabled, duplicates search will only look at files smaller than the size specified above.", L"Если опция включена, то поиск дубликатов будет производиться среди файлов, размеры которых меньше указанного выше размера."), SS_LEFT, x+38, y+258, width-76, 30, 613);
+        control(0, L"STATIC", tr(L"If this option is enabled, duplicates search will only look at files larger than the size specified above.", L"Если опция включена, то поиск дубликатов будет производиться среди файлов, размеры которых больше указанного выше размера."), SS_LEFT, x+38, y+208, width-76, 30, 612);
+        control(0, L"STATIC", tr(L"If this option is enabled, duplicates search will only look at files smaller than the size specified above.", L"Если опция включена, то поиск дубликатов будет производиться среди файлов, размеры которых меньше указанного выше размера."), SS_LEFT, x+38, y+278, width-76, 30, 613);
     } else if (app.page == 2) {
-        checked(button(IDC_IGNORE_NAMES, L"Ignore File Names", L"Игнорировать имена", x+20, y+171, width-40, 17), app.options.ignoreNames);
+        checked(button(IDC_IGNORE_NAMES, L"Ignore File Names", L"Игнорировать имена", x+20, y+191, width-40, 17), app.options.ignoreNames);
         control(0, L"STATIC", tr(L"If this option is enabled, duplicates search will not take into account file name matches.",
                                   L"Если опция включена, то при поиске дубликатов не будет учитываться совпадение имен файлов."),
-                SS_LEFT, x+38, y+201, width-76, 30, 610);
-        checked(button(IDC_IGNORE_DATES, L"Ignore File Dates", L"Игнорировать даты", x+20, y+241, width-40, 17), app.options.ignoreDates);
+                SS_LEFT, x+38, y+221, width-76, 30, 610);
+        checked(button(IDC_IGNORE_DATES, L"Ignore File Dates", L"Игнорировать даты", x+20, y+261, width-40, 17), app.options.ignoreDates);
         control(0, L"STATIC", tr(L"If this option is enabled, duplicates search will not take into account file creation/modification date matches.",
                                   L"Если опция включена, то при поиске дубликатов не будет учитываться совпадение даты создания/изменения файлов."),
-                SS_LEFT, x+38, y+271, width-76, 30, 611);
+                SS_LEFT, x+38, y+291, width-76, 30, 611);
     } else if (app.page == 3) {
-        checked(button(IDC_DELETE_RECYCLE, L"To Recycle Bin", L"В корзину", x+20, y+158, width-40, 17, BS_AUTORADIOBUTTON | WS_GROUP), app.recycle);
+        checked(button(IDC_DELETE_RECYCLE, L"To Recycle Bin", L"В корзину", x+20, y+178, width-40, 17, BS_AUTORADIOBUTTON | WS_GROUP), app.recycle);
         control(0, L"STATIC", tr(L"If this option is selected, files will be sent to the Recycle Bin, and you will be able to restore them later",
                                   L"Если выбрана данная опция, то файлы будут удаляться в Корзину, и вы сможете восстановить их в дальнейшем."),
-                SS_LEFT, x+38, y+188, width-76, 30, 612);
-        checked(button(IDC_DELETE_PERMANENT, L"Permanently", L"Безвозвратно", x+20, y+228, width-40, 17, BS_AUTORADIOBUTTON), !app.recycle);
+                SS_LEFT, x+38, y+208, width-76, 30, 612);
+        checked(button(IDC_DELETE_PERMANENT, L"Permanently", L"Безвозвратно", x+20, y+248, width-40, 17, BS_AUTORADIOBUTTON), !app.recycle);
         control(0, L"STATIC", tr(L"If this option is selected, files will be deleted permanently and you will not be able to restore them later.",
                                   L"Если выбрана данная опция, то файлы будут удаляться безвозвратно, и вы не сможете их восстановить в дальнейшем."),
-                SS_LEFT, x+38, y+258, width-76, 30, 613);
+                SS_LEFT, x+38, y+278, width-76, 30, 613);
     } else if (app.page == 4) {
         HWND progress = control(0, PROGRESS_CLASSW, L"", PBS_SMOOTH, x, y+125, width, 18, IDC_PROGRESS);
         SendMessageW(progress, PBM_SETRANGE32, 0, 1000);
         control(0, L"STATIC", L"", SS_LEFT, x, y+160, width, 35, IDC_STATUS);
         if (app.progress.total) SendMessageW(progress, PBM_SETPOS, app.progress.completed * 1000 / app.progress.total, 0);
     } else if (app.page == 5) {
-        // The reference result page uses the whole central pane for its list.
-        for (int id : {IDC_PAGE_TITLE, IDC_PAGE_INFO, 618, 616}) ShowWindow(GetDlgItem(app.window, id), SW_HIDE);
-        const int listX = left_pane_width() + 3;
-        const int listY = 30;
-        RECT client{}; GetClientRect(app.window, &client);
-        const int listHeight = std::max(120L, client.bottom - 162);
-        app.resultsView = control(0, WC_LISTVIEWW, L"",
-            LVS_REPORT | LVS_SHOWSELALWAYS | LVS_OWNERDATA | LVS_SINGLESEL,
-            listX, listY, client.right-listX, listHeight, IDC_RESULTS);
-        ListView_SetExtendedListViewStyle(app.resultsView, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER | LVS_EX_CHECKBOXES);
-        ListView_SetCallbackMask(app.resultsView, LVIS_STATEIMAGEMASK);
-        list_result_columns(app.resultsView);
-        ListView_SetItemCountEx(app.resultsView, static_cast<int>(std::min<std::size_t>(app.rows.size(), INT_MAX)), LVSICF_NOSCROLL);
-        button(IDC_SELECT_EACH, L"Select Duplicates in Each Group", L"Выбрать все дубликаты в каждой группе",
-               listX+12, listY+listHeight+32, 260, 25, BS_PUSHBUTTON);
-        auto remove = button(IDC_DELETE, L"Delete Selected Files", L"Удалить выбранные файлы",
-               listX+285, listY+listHeight+32, 200, 25, BS_PUSHBUTTON);
-        EnableWindow(remove, !app.resultsStale);
-        control(0, L"STATIC", L"", SS_LEFT, listX+12, listY+listHeight+10, client.right-listX-24, 17, IDC_STATUS);
-        auto summary = std::to_wstring(app.results.groups.size()) +
-             tr(L" duplicate groups, ", L" групп дубликатов, ") +
-             std::to_wstring(app.rows.size()) + tr(L" files", L" файлов");
-        set_text(IDC_STATUS, summary.c_str());
+        for (int id : {618, 616}) ShowWindow(GetDlgItem(app.window, id), SW_HIDE);
+        if (app.results.groups.empty()) {
+            SetWindowTextW(title, tr(L"No Duplicate Files Found", L"Дубликаты не найдены"));
+            set_text(IDC_PAGE_INFO, tr(L"No duplicate files were found in the specified folders. Try changing your search parameters.",
+                L"В указанных папках дублирующихся файлов не найдено. Попробуйте изменить параметры поиска."));
+            control(0, L"STATIC", L"", SS_OWNERDRAW, x, y+100, width, 134, IDC_RESULTS_SUMMARY);
+        } else {
+            for (int id : {IDC_PAGE_TITLE, IDC_PAGE_INFO}) ShowWindow(GetDlgItem(app.window, id), SW_HIDE);
+            const int listX = left_pane_width() + 3;
+            RECT client{}; GetClientRect(app.window, &client);
+            const int hintHeight = app.hintVisible ? 60 : 0;
+            const int listHeight = std::max(100L, client.bottom - 30 - 71 - hintHeight);
+            app.resultsView = control(0, WC_LISTVIEWW, L"", LVS_REPORT | LVS_SHOWSELALWAYS | LVS_OWNERDATA | LVS_SINGLESEL | LVS_SHAREIMAGELISTS,
+                listX, 30, client.right-listX, listHeight, IDC_RESULTS);
+            ListView_SetExtendedListViewStyle(app.resultsView, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER | LVS_EX_CHECKBOXES);
+            ListView_SetCallbackMask(app.resultsView, LVIS_STATEIMAGEMASK);
+            SHFILEINFOW info{};
+            auto icons = reinterpret_cast<HIMAGELIST>(SHGetFileInfoW(L".txt", FILE_ATTRIBUTE_NORMAL, &info, sizeof(info), SHGFI_SYSICONINDEX | SHGFI_SMALLICON | SHGFI_USEFILEATTRIBUTES));
+            if (icons) ListView_SetImageList(app.resultsView, icons, LVSIL_SMALL);
+            list_result_columns(app.resultsView);
+            ListView_SetItemCountEx(app.resultsView, static_cast<int>(std::min<std::size_t>(app.rows.size(), INT_MAX)), LVSICF_NOSCROLL);
+            if (app.hintVisible) {
+                control(0, L"STATIC", L"", SS_OWNERDRAW, listX, 30+listHeight, client.right-listX, hintHeight, IDC_RESULTS_HINT);
+                control(0, L"BUTTON", L"", BS_OWNERDRAW | WS_TABSTOP, client.right-20, 34+listHeight, 16, 16, IDC_CLOSE_HINT);
+            }
+            button(IDC_SELECT_EACH, L"Select", L"Выбрать", listX+12, client.bottom-58, 90, 23, BS_SPLITBUTTON);
+            auto remove = button(IDC_DELETE, L"Delete Selected Files", L"Удалить выбранные файлы", listX+110, client.bottom-58, 190, 23, BS_SPLITBUTTON);
+            EnableWindow(remove, !app.resultsStale);
+        }
     }
 
-    RECT client{}; GetClientRect(app.window, &client);
-    const int bottom = client.bottom - 59;
-    const int start = left_pane_width() + 18;
-    HWND back = button(IDC_BACK, L"< Back", L"< Назад", start, bottom, 100, 25, BS_PUSHBUTTON);
-    EnableWindow(back, app.page > 0 && app.page < 4);
-    const wchar_t* nextEn = app.page == 5 ? L"Search Again" : L"Next >";
-    const wchar_t* nextRu = app.page == 5 ? L"Искать снова" : L"Далее >";
-    HWND next = button(IDC_NEXT, nextEn, nextRu, start+110, bottom, 100, 25, BS_PUSHBUTTON);
-    EnableWindow(next, app.page != 4 && app.page != 3);
-    if (app.page == 4) {
-        button(IDC_STOP, L"Stop", L"Остановить", start+220, bottom, 100, 25, BS_PUSHBUTTON);
-    } else {
-        HWND search = button(IDC_SEARCH, app.page == 5 ? L"Search Again" : L"Search",
-            app.page == 5 ? L"Искать снова" : L"Поиск", start+220, bottom, 100, 25, BS_PUSHBUTTON);
-        EnableWindow(search, TRUE);
+    if (app.page < 5) {
+        RECT client{}; GetClientRect(app.window, &client);
+        const int bottom = client.bottom - 58, start = left_pane_width() + 16;
+        HWND back = button(IDC_BACK, L"< Back", L"< Назад", start, bottom, 88, 23, BS_PUSHBUTTON);
+        EnableWindow(back, app.page > 0 && app.page < 4);
+        HWND next = button(IDC_NEXT, L"Next >", L"Далее >", start+96, bottom, 88, 23, BS_PUSHBUTTON);
+        EnableWindow(next, app.page < 3);
+        if (app.page == 4) button(IDC_STOP, L"Stop", L"Остановить", start+192, bottom, 88, 23, BS_PUSHBUTTON);
+        else button(IDC_SEARCH, L"Search", L"Поиск", start+192, bottom, 88, 23, BS_PUSHBUTTON);
     }
+
     app.buildingPage = false;
 }
 
@@ -545,6 +763,7 @@ void layout() {
     if (app.tree) MoveWindow(app.tree, 0, 0, left_pane_width()-1, std::max(150L, rc.bottom-22), TRUE);
     if (app.status) MoveWindow(app.status, 0, rc.bottom-22, rc.right, 22, TRUE);
     draw_page();
+    InvalidateRect(app.window, nullptr, TRUE);
 }
 
 void display_progress(const dff::Progress& progress) {
@@ -587,6 +806,8 @@ void begin_scan() {
     app.cancel = false;
     app.working = true;
     app.resultsStale = false;
+    app.deletedFiles = 0;
+    app.hintVisible = true;
     app.scanError.clear();
     app.page = 4;
     draw_page();
@@ -623,9 +844,13 @@ void on_scan_done() {
     }
     rebuild_rows();
     app.page = 5;
+    sort_results();
+    const auto [count, bytes] = duplicate_totals();
+    const auto status = app.results.groups.empty() ? std::wstring(tr(L"Ready", L"Готово")) : format_size(bytes) + tr(L" in ", L" в ") + format_count(count) + tr(L" duplicates", L" дубликатах");
+    SendMessageW(app.status, SB_SETTEXTW, 0, reinterpret_cast<LPARAM>(status.c_str()));
     make_menu();
     draw_page();
-    if (app.results.groups.empty()) notify(L"No duplicate files found.", L"Дубликаты не найдены.");
+
     if (app.results.unreadable) {
         const auto detail = std::to_wstring(app.results.unreadable) +
             tr(L" files or directories could not be read.", L" файлов или папок не удалось прочитать.");
@@ -709,6 +934,7 @@ void delete_selected() {
             ++removed;
         }
     }
+    app.deletedFiles += removed;
     const auto message = std::to_wstring(removed) + tr(L" files deleted. Search again to refresh results.",
                                                      L" файлов удалено. Запустите поиск снова для обновления списка.");
     MessageBoxW(app.window, message.c_str(), L"Dublicate File Finder", MB_OK | MB_ICONINFORMATION);
@@ -829,6 +1055,15 @@ void fill_virtual_row(NMLVDISPINFOW* info) {
     if (info->item.iItem < 0 || static_cast<std::size_t>(info->item.iItem) >= app.rows.size()) return;
     const Row row = app.rows[info->item.iItem];
     const auto& file = app.results.groups[row.group].files[row.file];
+    if (info->item.mask & LVIF_IMAGE) {
+        const auto extension = file.path.extension().wstring();
+        auto [icon, inserted] = app.fileIcons.try_emplace(extension, 0);
+        if (inserted) {
+            SHFILEINFOW shell{};
+            if (SHGetFileInfoW(extension.c_str(), FILE_ATTRIBUTE_NORMAL, &shell, sizeof(shell), SHGFI_SYSICONINDEX | SHGFI_SMALLICON | SHGFI_USEFILEATTRIBUTES)) icon->second = shell.iIcon;
+        }
+        info->item.iImage = icon->second;
+    }
     if (info->item.mask & LVIF_STATE) {
         info->item.stateMask = LVIS_STATEIMAGEMASK;
         info->item.state = INDEXTOSTATEIMAGEMASK(app.checked[info->item.iItem] ? 2 : 1);
@@ -838,10 +1073,9 @@ void fill_virtual_row(NMLVDISPINFOW* info) {
         switch (info->item.iSubItem) {
         case 0:
             buffer = file.path.filename().wstring();
-            if (row.file == 0) buffer = L"[" + std::to_wstring(row.group+1) + L"] " + buffer;
             break;
         case 1: buffer = file.path.parent_path().wstring(); break;
-        case 2: buffer = std::to_wstring(file.size); break;
+        case 2: buffer = format_size(file.size); break;
         case 3: {
             WIN32_FILE_ATTRIBUTE_DATA attributes{};
             FILETIME localTime{};
@@ -850,8 +1084,8 @@ void fill_virtual_row(NMLVDISPINFOW* info) {
                 FileTimeToLocalFileTime(&attributes.ftLastWriteTime, &localTime) &&
                 FileTimeToSystemTime(&localTime, &time)) {
                 wchar_t date[40]{};
-                swprintf_s(date, L"%02u.%02u.%04u %02u:%02u", time.wDay, time.wMonth,
-                           time.wYear, time.wHour, time.wMinute);
+                swprintf_s(date, L"%02u.%02u.%04u %02u:%02u:%02u", time.wDay, time.wMonth,
+                           time.wYear, time.wHour, time.wMinute, time.wSecond);
                 buffer = date;
             } else buffer.clear();
             break;
@@ -868,6 +1102,7 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM w, LPARAM l) {
         app.window = window;
         app.font = CreateFontW(-11, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
                               OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, FF_DONTCARE, L"Tahoma");
+        app.boldFont = CreateFontW(-11, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, FF_DONTCARE, L"Tahoma");
         app.titleFont = CreateFontW(-18, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
                                    OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, FF_DONTCARE, L"Tahoma");
         app.background = CreateSolidBrush(RGB(255, 255, 255));
@@ -888,30 +1123,22 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM w, LPARAM l) {
         return 0;
     }
     case WM_PAINT: {
-        PAINTSTRUCT paint{};
-        HDC dc = BeginPaint(window, &paint);
-        RECT client{};
-        GetClientRect(window, &client);
+        PAINTSTRUCT paint{}; HDC dc = BeginPaint(window, &paint);
+        RECT client{}; GetClientRect(window, &client);
         const int divider = left_pane_width();
-        RECT body{divider, 0, client.right, client.bottom-22};
-        FillRect(dc, &body, app.background);
-        TRIVERTEX colors[2] = {
-            {divider, 0, 0xe500, 0xf000, 0xff00, 0xff00},
-            {client.right, 36, 0xc800, 0xde00, 0xf200, 0xff00}
-        };
-        GRADIENT_RECT gradient{0, 1};
-        GradientFill(dc, colors, 2, &gradient, 1, GRADIENT_FILL_RECT_H);
-        HPEN line = CreatePen(PS_SOLID, 1, RGB(193, 201, 210));
-        auto old = SelectObject(dc, line);
-        MoveToEx(dc, divider-1, 0, nullptr);
-        LineTo(dc, divider-1, client.bottom-22);
-        MoveToEx(dc, divider, client.bottom-67, nullptr);
-        LineTo(dc, client.right, client.bottom-67);
-        SelectObject(dc, old);
-        DeleteObject(line);
-        EndPaint(window, &paint);
-        return 0;
+        RECT body{divider, 0, client.right, client.bottom-22}; FillRect(dc, &body, app.background);
+        if (app.page == 5 && app.results.groups.empty()) draw_resource(dc, IDR_PAGE_WATERMARK, client.right-571, client.bottom-22-397);
+        gradient(dc, {divider+3, 0, client.right, 30}, RGB(245,249,253), RGB(207,222,239));
+        if (app.page < 5 || !app.results.groups.empty()) {
+            RECT footer{divider+3, client.bottom-71, client.right, client.bottom-22}; FillRect(dc, &footer, GetSysColorBrush(COLOR_3DFACE));
+            RECT line{divider+3, client.bottom-72, client.right, client.bottom-71}; FillRect(dc, &line, GetSysColorBrush(COLOR_3DSHADOW));
+        }
+        RECT splitter{divider, 0, divider+3, client.bottom-22}; FillRect(dc, &splitter, GetSysColorBrush(COLOR_3DFACE));
+        DrawEdge(dc, &splitter, EDGE_ETCHED, BF_LEFT | BF_RIGHT);
+        EndPaint(window, &paint); return 0;
     }
+    case WM_DRAWITEM:
+        draw_classic_control(reinterpret_cast<DRAWITEMSTRUCT*>(l)); return TRUE;
     case WM_CTLCOLOREDIT:
         break;
     case WM_LBUTTONDOWN:
@@ -934,7 +1161,18 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM w, LPARAM l) {
         return reinterpret_cast<LRESULT>(app.background);
     case WM_NOTIFY: {
         auto* hdr = reinterpret_cast<NMHDR*>(l);
+        if (hdr->code == BCN_DROPDOWN) {
+            if (hdr->idFrom == IDC_SELECT_EACH) selection_popup(hdr->hwndFrom);
+            if (hdr->idFrom == IDC_DELETE) delete_popup(hdr->hwndFrom);
+            return 0;
+        }
         if (hdr->idFrom == IDC_TREE) {
+            if (hdr->code == NM_CUSTOMDRAW) {
+                auto* draw = reinterpret_cast<NMTVCUSTOMDRAW*>(l);
+                if (draw->nmcd.dwDrawStage == CDDS_PREPAINT) return CDRF_NOTIFYPOSTPAINT;
+                if (draw->nmcd.dwDrawStage == CDDS_POSTPAINT) draw_tree_watermark(draw->nmcd.hdc);
+                return CDRF_DODEFAULT;
+            }
             if (hdr->code == TVN_ITEMEXPANDINGW) {
                 auto* event = reinterpret_cast<NMTREEVIEWW*>(l);
                 if (event->action == TVE_EXPAND) load_children(event->itemNew.hItem);
@@ -943,6 +1181,24 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM w, LPARAM l) {
                 delete reinterpret_cast<TreeNode*>(event->itemOld.lParam);
             }
         } else if (hdr->idFrom == IDC_RESULTS) {
+            if (hdr->code == NM_CUSTOMDRAW) {
+                auto* draw = reinterpret_cast<NMLVCUSTOMDRAW*>(l);
+                if (draw->nmcd.dwDrawStage == CDDS_PREPAINT) return CDRF_NOTIFYITEMDRAW;
+                if (draw->nmcd.dwDrawStage == CDDS_ITEMPREPAINT || draw->nmcd.dwDrawStage == (CDDS_ITEMPREPAINT | CDDS_SUBITEM)) {
+                    const auto row = static_cast<std::size_t>(draw->nmcd.dwItemSpec);
+                    if (row < app.rows.size() && !(draw->nmcd.uItemState & CDIS_SELECTED)) {
+                        draw->clrTextBk = app.rows[row].tinted ? RGB(255,232,214) : RGB(255,255,255);
+                        draw->clrText = RGB(0,0,0);
+                    }
+                    return draw->nmcd.dwDrawStage == CDDS_ITEMPREPAINT ? CDRF_NOTIFYSUBITEMDRAW : CDRF_NEWFONT;
+                }
+                return CDRF_DODEFAULT;
+            }
+            if (hdr->code == LVN_COLUMNCLICK) {
+                const int column = reinterpret_cast<NMLISTVIEW*>(l)->iSubItem;
+                app.sortDescending = app.sortColumn == column ? !app.sortDescending : column >= 2;
+                app.sortColumn = column; sort_results(); make_menu(); return 0;
+            }
             if (hdr->code == LVN_GETDISPINFOW) fill_virtual_row(reinterpret_cast<NMLVDISPINFOW*>(l));
             else if (hdr->code == NM_CLICK) results_click(false);
             else if (hdr->code == NM_DBLCLK) results_click(true);
@@ -988,10 +1244,21 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM w, LPARAM l) {
             if (app.working) app.cancel = true;
             else SendMessageW(window, WM_CLOSE, 0, 0);
             return 0;
-        case IDC_SELECT_EACH: case IDM_RESULTS_SELECT_EACH: case IDM_RESULTS_SELECT_ALL:
+        case IDC_SELECT_EACH: selection_popup(GetDlgItem(window, IDC_SELECT_EACH)); return 0;
+        case IDM_RESULTS_SELECT_EACH: case IDM_RESULTS_SELECT_ALL:
         case IDM_RESULTS_SELECT_NONE: case IDM_RESULTS_SELECT_INVERT:
-            select_results(id == IDC_SELECT_EACH ? IDM_RESULTS_SELECT_EACH : id); return 0;
+            select_results(id); return 0;
         case IDC_DELETE: delete_selected(); return 0;
+        case IDM_DELETE_RECYCLE: case IDM_DELETE_PERMANENT:
+            app.recycle = id == IDM_DELETE_RECYCLE; delete_selected(); return 0;
+        case IDC_CLOSE_HINT:
+            app.hintVisible = false; draw_page(); return 0;
+        case IDC_SEARCH_AGAIN:
+            app.page = 0; make_menu(); layout(); return 0;
+        case IDM_SORT_NAME: case IDM_SORT_PATH: case IDM_SORT_SIZE: case IDM_SORT_DATE:
+            app.sortColumn = id-IDM_SORT_NAME; sort_results(); make_menu(); return 0;
+        case IDM_SORT_ASCENDING: case IDM_SORT_DESCENDING:
+            app.sortDescending = id == IDM_SORT_DESCENDING; sort_results(); make_menu(); return 0;
         case IDM_RESULTS_OPEN: case IDM_RESULTS_FOLDER: case IDM_RESULTS_PROPERTIES:
             result_action(id); return 0;
         case IDC_ALL_TYPES: case IDC_SOME_TYPES:
@@ -1023,8 +1290,11 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM w, LPARAM l) {
     case WM_DESTROY:
         if (app.worker.joinable()) app.worker.join();
         if (app.titleFont) DeleteObject(app.titleFont);
+        if (app.boldFont) DeleteObject(app.boldFont);
         if (app.font) DeleteObject(app.font);
         if (app.background) DeleteObject(app.background);
+        for (auto& [id, asset] : app.images) { asset.bitmap.reset(); if (asset.stream) asset.stream->Release(); }
+        app.images.clear();
         PostQuitMessage(0);
         return 0;
     }
@@ -1053,7 +1323,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     klass.lpszClassName = className;
     if (!RegisterClassExW(&klass)) return 2;
     HWND window = CreateWindowExW(0, className, L"Dublicate File Finder",
-        WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, CW_USEDEFAULT, CW_USEDEFAULT, 830, 611,
+        WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, CW_USEDEFAULT, CW_USEDEFAULT, 1100, 720,
         nullptr, nullptr, instance, nullptr);
     if (!window) return 3;
     ShowWindow(window, show);
