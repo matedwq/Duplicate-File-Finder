@@ -29,9 +29,9 @@ namespace {
 
 constexpr UINT WM_SCAN_PROGRESS = WM_APP + 1;
 constexpr UINT WM_SCAN_DONE = WM_APP + 2;
-constexpr int leftWidth = 248;
 constexpr int footerHeight = 61;
 constexpr COLORREF blue = RGB(34, 91, 142);
+constexpr COLORREF treeBackground = RGB(240, 245, 253);
 constexpr wchar_t className[] = L"DublicateFileFinderWindow";
 
 struct TreeNode {
@@ -56,6 +56,7 @@ struct App {
     HBRUSH background{};
     HMENU menu{};
     std::vector<HWND> controls;
+    std::vector<HICON> pageIcons;
     dff::Options options;
     dff::Results results;
     std::vector<Row> rows;
@@ -155,7 +156,15 @@ void load_settings() {
     wchar_t language[8]{};
     GetPrivateProfileStringW(L"General", L"Language", L"ru", language, 8, app.settingsFile.c_str());
     app.russian = _wcsicmp(language, L"en") != 0;
+    // The original 5.3 wizard starts with only the Images checkbox selected.
+    app.options.fileTypes = dff::images;
     app.options.workers = std::clamp<unsigned>(GetPrivateProfileIntW(L"General", L"Workers", 4, app.settingsFile.c_str()), 1, 128);
+}
+
+int left_pane_width() {
+    RECT rect{};
+    GetClientRect(app.window, &rect);
+    return std::max(300L, (rect.right * 36) / 100);
 }
 
 void make_menu() {
@@ -176,7 +185,7 @@ void make_menu() {
             TVITEMW item{};
             item.hItem = root;
             item.mask = TVIF_TEXT;
-            item.pszText = const_cast<LPWSTR>(tr(L"Computer", L"Компьютер"));
+            item.pszText = const_cast<LPWSTR>(tr(L"Disk List", L"Список дисков"));
             TreeView_SetItem(app.tree, &item);
         }
     }
@@ -187,10 +196,19 @@ HTREEITEM insert_tree(HTREEITEM parent, const std::wstring& title, const std::fi
     TVINSERTSTRUCTW item{};
     item.hParent = parent;
     item.hInsertAfter = TVI_LAST;
-    item.item.mask = TVIF_TEXT | TVIF_PARAM | TVIF_CHILDREN;
+    item.item.mask = TVIF_TEXT | TVIF_PARAM | TVIF_CHILDREN | TVIF_IMAGE | TVIF_SELECTEDIMAGE;
     item.item.pszText = const_cast<LPWSTR>(title.c_str());
     item.item.lParam = reinterpret_cast<LPARAM>(node);
-    item.item.cChildren = placeholder ? 0 : 1;
+    // cChildren=0 on the root concealed its already-inserted drives: the
+    // TreeView could not show an expand button even after TVE_EXPAND.
+    item.item.cChildren = 1;
+    SHFILEINFOW shellInfo{};
+    if (!path.empty() && SHGetFileInfoW(path.c_str(), FILE_ATTRIBUTE_DIRECTORY,
+            &shellInfo, sizeof(shellInfo), SHGFI_SYSICONINDEX | SHGFI_SMALLICON | SHGFI_USEFILEATTRIBUTES)) {
+        item.item.iImage = item.item.iSelectedImage = shellInfo.iIcon;
+    } else {
+        item.item.iImage = item.item.iSelectedImage = 0;
+    }
     return TreeView_InsertItem(app.tree, &item);
 }
 
@@ -213,12 +231,18 @@ void load_children(HTREEITEM parent) {
 }
 
 void create_tree() {
-    app.tree = CreateWindowExW(WS_EX_CLIENTEDGE, WC_TREEVIEWW, L"",
+    app.tree = CreateWindowExW(0, WC_TREEVIEWW, L"",
         WS_CHILD | WS_VISIBLE | WS_TABSTOP | TVS_HASLINES | TVS_LINESATROOT |
         TVS_HASBUTTONS | TVS_CHECKBOXES | TVS_SHOWSELALWAYS,
-        4, 5, leftWidth-9, 460, app.window, reinterpret_cast<HMENU>(IDC_TREE), app.instance, nullptr);
+        0, 0, left_pane_width()-1, 460, app.window, reinterpret_cast<HMENU>(IDC_TREE), app.instance, nullptr);
     SendMessageW(app.tree, WM_SETFONT, reinterpret_cast<WPARAM>(app.font), TRUE);
-    const auto root = insert_tree(TVI_ROOT, tr(L"Computer", L"Компьютер"), {}, true);
+    TreeView_SetBkColor(app.tree, treeBackground);
+    TreeView_SetTextColor(app.tree, RGB(37, 45, 54));
+    SHFILEINFOW sysListInfo{};
+    auto sysList = reinterpret_cast<HIMAGELIST>(SHGetFileInfoW(L"C:\\", FILE_ATTRIBUTE_DIRECTORY,
+        &sysListInfo, sizeof(sysListInfo), SHGFI_SYSICONINDEX | SHGFI_SMALLICON | SHGFI_USEFILEATTRIBUTES));
+    if (sysList) TreeView_SetImageList(app.tree, sysList, TVSIL_NORMAL);
+    const auto root = insert_tree(TVI_ROOT, tr(L"Disk List", L"Список дисков"), {}, true);
     wchar_t drives[1024]{};
     const DWORD length = GetLogicalDriveStringsW(1024, drives);
     if (length && length < 1024) {
@@ -236,6 +260,8 @@ void create_tree() {
 }
 
 void collect_checked(HTREEITEM parent, std::vector<std::filesystem::path>& output) {
+    // The root's checkbox represents "all drives", not a filesystem path.
+    const bool all = parent == TreeView_GetRoot(app.tree) && TreeView_GetCheckState(app.tree, parent);
     for (HTREEITEM item = TreeView_GetChild(app.tree, parent); item;
          item = TreeView_GetNextSibling(app.tree, item)) {
         TVITEMW info{};
@@ -243,9 +269,18 @@ void collect_checked(HTREEITEM parent, std::vector<std::filesystem::path>& outpu
         info.mask = TVIF_PARAM;
         if (!TreeView_GetItem(app.tree, &info)) continue;
         auto* node = reinterpret_cast<TreeNode*>(info.lParam);
-        if (node && TreeView_GetCheckState(app.tree, item)) output.push_back(node->path);
+        if (node && (all || TreeView_GetCheckState(app.tree, item))) output.push_back(node->path);
         else collect_checked(item, output);
     }
+}
+
+void add_type_icon(const wchar_t* extension, int x, int y) {
+    SHFILEINFOW info{};
+    if (!SHGetFileInfoW(extension, FILE_ATTRIBUTE_NORMAL, &info, sizeof(info),
+            SHGFI_ICON | SHGFI_SMALLICON | SHGFI_USEFILEATTRIBUTES)) return;
+    auto controlIcon = control(0, L"STATIC", L"", SS_ICON, x, y, 18, 18, 619);
+    SendMessageW(controlIcon, STM_SETICON, reinterpret_cast<WPARAM>(info.hIcon), 0);
+    app.pageIcons.push_back(info.hIcon);
 }
 
 void sync_page() {
@@ -276,7 +311,7 @@ void sync_page() {
 RECT center_rect() {
     RECT client{};
     GetClientRect(app.window, &client);
-    return {leftWidth + 17, 12, client.right - 17, client.bottom - footerHeight-8};
+    return {left_pane_width() + 46, 72, client.right - 45, client.bottom - footerHeight - 8};
 }
 
 void list_result_columns(HWND view) {
@@ -304,19 +339,21 @@ void rebuild_rows() {
 void draw_page() {
     for (const HWND hwnd : app.controls) DestroyWindow(hwnd);
     app.controls.clear();
+    for (const HICON icon : app.pageIcons) DestroyIcon(icon);
+    app.pageIcons.clear();
     app.resultsView = nullptr;
     app.preview = nullptr;
     const auto rect = center_rect();
-    const int x = rect.left, y = rect.top, width = std::max(400L, rect.right-rect.left);
+    const int x = rect.left, y = rect.top, width = std::max(360L, rect.right-rect.left);
     const wchar_t* titleEn[] = {L"Find Duplicate Files", L"Select File Sizes", L"Additional Search Criteria",
         L"Select Delete Criteria", L"Scanning for Duplicate Files", L"Duplicates Found"};
     const wchar_t* titleRu[] = {L"Поиск дубликатов файлов", L"Выбор размеров файлов", L"Дополнительные параметры поиска",
         L"Критерии удаления", L"Поиск дубликатов файлов", L"Найденные дубликаты"};
     auto title = control(0, L"STATIC", app.russian ? titleRu[app.page] : titleEn[app.page],
-                         SS_LEFT, x, y, width, 36, IDC_PAGE_TITLE);
+                         SS_LEFT, x, y, width, 29, IDC_PAGE_TITLE);
     SendMessageW(title, WM_SETFONT, reinterpret_cast<WPARAM>(app.titleFont), TRUE);
     const wchar_t* infoEn[] = {
-        L"This program will find duplicate files on your computer so you can delete unneeded copies and free up disk space.",
+        L"This program can find duplicate files on your computer. Delete copies you do not need to free up disk space.",
         L"Select the file sizes to be ignored:",
         L"These parameters let you search for duplicates regardless of their names and dates.",
         L"Select how the program will delete files:",
@@ -324,7 +361,7 @@ void draw_page() {
         L"Review duplicate groups before deleting any files."
     };
     const wchar_t* infoRu[] = {
-        L"Программа найдёт одинаковые файлы на выбранных дисках, чтобы вы могли удалить ненужные копии.",
+        L"Программа может найти дубликаты файлов на вашем компьютере. Удалив те из них, в которых вы не нуждаетесь, вы сможете высвободить место на жестком диске.",
         L"Выберите размеры файлов, которые следует игнорировать:",
         L"Эти параметры позволяют искать дубликаты независимо от их названий и дат.",
         L"Выберите способ удаления файлов:",
@@ -332,32 +369,55 @@ void draw_page() {
         L"Перед удалением проверьте найденные группы дубликатов."
     };
     control(0, L"STATIC", app.russian ? infoRu[app.page] : infoEn[app.page],
-            SS_LEFT, x, y+43, width-10, 48, IDC_PAGE_INFO);
+            SS_LEFT, x, y+43, width-10, 66, IDC_PAGE_INFO);
+
+    const wchar_t* subtitleEn[] = {
+        L"Select which types of files the program should find duplicates among:",
+        L"Select file size ranges to exclude from duplicate search:",
+        L"Choose how file names and dates should affect comparison:",
+        L"Select a method for deleting duplicate files:",
+        L"Search progress:",
+        L"The following identical files were found:"
+    };
+    const wchar_t* subtitleRu[] = {
+        L"Выберите среди файлов каких типов программа должна искать дубликаты:",
+        L"Выберите диапазон размеров файлов, которые не нужно проверять:",
+        L"Укажите параметры сравнения имён и дат файлов:",
+        L"Выберите способ удаления дубликатов файлов:",
+        L"Ход поиска:",
+        L"Найденные одинаковые файлы:"
+    };
+    control(0, L"STATIC", app.russian ? subtitleRu[app.page] : subtitleEn[app.page],
+            SS_LEFT, x, y+132, width-10, 25, 618);
+    control(0, L"STATIC", L"", SS_ETCHEDHORZ, x, y+158, width-1, 2, 616);
+    control(0, L"STATIC", L"", SS_GRAYRECT, x, y+169, width-1, 15, 617);
 
     if (app.page == 0) {
-        checked(button(IDC_ALL_TYPES, L"Look for all file types", L"Искать все типы файлов", x+15, y+106, width-35, 24, BS_AUTORADIOBUTTON | WS_GROUP), !app.options.fileTypeFilter);
-        checked(button(IDC_SOME_TYPES, L"Look for these file types only", L"Искать только следующие типы файлов", x+15, y+144, width-35, 24, BS_AUTORADIOBUTTON), app.options.fileTypeFilter);
+        checked(button(IDC_ALL_TYPES, L"Look for all file types", L"Среди файлов всех типов", x+20, y+207, width-35, 24, BS_AUTORADIOBUTTON | WS_GROUP), !app.options.fileTypeFilter);
+        checked(button(IDC_SOME_TYPES, L"Look for these file types only", L"Среди только этих типов файлов", x+20, y+247, width-35, 24, BS_AUTORADIOBUTTON), app.options.fileTypeFilter);
         const int ids[] = {IDC_TYPE_IMAGES, IDC_TYPE_AUDIO, IDC_TYPE_VIDEO, IDC_TYPE_ARCHIVES, IDC_TYPE_APPS};
         const wchar_t* en[] = {L"Images", L"Audio files", L"Video files", L"Archives", L"Applications"};
-        const wchar_t* ru[] = {L"Изображения", L"Аудиофайлы", L"Видеофайлы", L"Архивы", L"Приложения"};
+        const wchar_t* ru[] = {L"Рисунки", L"Аудио файлы", L"Видео файлы", L"Архивы", L"Приложения"};
+        const wchar_t* types[] = {L".jpg", L".mp3", L".avi", L".zip", L".exe"};
         for (int i = 0; i < 5; ++i) {
-            HWND h = button(ids[i], en[i], ru[i], x+46, y+184+i*33, 255, 24);
+            add_type_icon(types[i], x+44, y+291+i*30);
+            HWND h = button(ids[i], en[i], ru[i], x+69, y+287+i*30, 255, 25);
             checked(h, (app.options.fileTypes & (1U << i)) != 0);
             EnableWindow(h, app.options.fileTypeFilter);
         }
     } else if (app.page == 1) {
-        HWND lo = button(IDC_IGNORE_MIN, L"Ignore files smaller than", L"Игнорировать файлы меньше", x+20, y+110, 300, 24);
+        HWND lo = button(IDC_IGNORE_MIN, L"Ignore files smaller than", L"Игнорировать файлы меньше", x+20, y+208, 300, 24);
         checked(lo, app.filterMinimum);
         HWND min = control(WS_EX_CLIENTEDGE, L"EDIT", std::to_wstring(app.minValue).c_str(), WS_BORDER | ES_NUMBER | WS_TABSTOP,
-                            x+48, y+145, 110, 25, IDC_MIN_SIZE);
+                            x+48, y+243, 110, 25, IDC_MIN_SIZE);
         HWND minUnit = control(0, WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP,
-                            x+170, y+145, 117, 100, IDC_MIN_UNIT);
-        HWND hi = button(IDC_IGNORE_MAX, L"Ignore files larger than", L"Игнорировать файлы больше", x+20, y+210, 300, 24);
+                            x+170, y+243, 117, 100, IDC_MIN_UNIT);
+        HWND hi = button(IDC_IGNORE_MAX, L"Ignore files larger than", L"Игнорировать файлы больше", x+20, y+308, 300, 24);
         checked(hi, app.filterMaximum);
         HWND max = control(WS_EX_CLIENTEDGE, L"EDIT", std::to_wstring(app.maxValue).c_str(), WS_BORDER | ES_NUMBER | WS_TABSTOP,
-                            x+48, y+245, 110, 25, IDC_MAX_SIZE);
+                            x+48, y+343, 110, 25, IDC_MAX_SIZE);
         HWND maxUnit = control(0, WC_COMBOBOXW, L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP,
-                            x+170, y+245, 117, 100, IDC_MAX_UNIT);
+                            x+170, y+343, 117, 100, IDC_MAX_UNIT);
         for (const HWND combo : {minUnit, maxUnit}) {
             for (const wchar_t* unit : {L"Bytes", L"KB", L"MB", L"GB"}) SendMessageW(combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(unit));
         }
@@ -366,44 +426,44 @@ void draw_page() {
         EnableWindow(min, app.filterMinimum); EnableWindow(minUnit, app.filterMinimum);
         EnableWindow(max, app.filterMaximum); EnableWindow(maxUnit, app.filterMaximum);
     } else if (app.page == 2) {
-        checked(button(IDC_IGNORE_NAMES, L"Ignore File Names", L"Игнорировать имена файлов", x+20, y+120, width-40, 30), app.options.ignoreNames);
+        checked(button(IDC_IGNORE_NAMES, L"Ignore File Names", L"Игнорировать имена файлов", x+20, y+215, width-40, 30), app.options.ignoreNames);
         control(0, L"STATIC", tr(L"Find equal file contents even when file names are different.",
                                   L"Искать одинаковое содержимое даже при различии имён файлов."),
-                SS_LEFT, x+42, y+153, width-80, 44, 610);
-        checked(button(IDC_IGNORE_DATES, L"Ignore File Dates", L"Игнорировать даты файлов", x+20, y+216, width-40, 30), app.options.ignoreDates);
+                SS_LEFT, x+42, y+249, width-80, 44, 610);
+        checked(button(IDC_IGNORE_DATES, L"Ignore File Dates", L"Игнорировать даты файлов", x+20, y+309, width-40, 30), app.options.ignoreDates);
         control(0, L"STATIC", tr(L"Find duplicates regardless of creation and modification dates.",
                                   L"Искать совпадения независимо от даты создания и изменения."),
-                SS_LEFT, x+42, y+249, width-80, 44, 611);
+                SS_LEFT, x+42, y+343, width-80, 44, 611);
     } else if (app.page == 3) {
-        checked(button(IDC_DELETE_RECYCLE, L"To Recycle Bin", L"В корзину", x+20, y+120, width-40, 26, BS_AUTORADIOBUTTON | WS_GROUP), app.recycle);
+        checked(button(IDC_DELETE_RECYCLE, L"To Recycle Bin", L"В корзину", x+20, y+215, width-40, 26, BS_AUTORADIOBUTTON | WS_GROUP), app.recycle);
         control(0, L"STATIC", tr(L"Files can be restored from the Windows Recycle Bin.",
                                   L"Файлы можно будет восстановить из корзины Windows."),
-                SS_LEFT, x+45, y+153, width-60, 40, 612);
-        checked(button(IDC_DELETE_PERMANENT, L"Permanently", L"Безвозвратно", x+20, y+217, width-40, 26, BS_AUTORADIOBUTTON), !app.recycle);
+                SS_LEFT, x+45, y+249, width-60, 40, 612);
+        checked(button(IDC_DELETE_PERMANENT, L"Permanently", L"Безвозвратно", x+20, y+315, width-40, 26, BS_AUTORADIOBUTTON), !app.recycle);
         control(0, L"STATIC", tr(L"Files are deleted without a recovery option. Use with care.",
                                   L"Файлы удаляются без возможности восстановления. Будьте осторожны."),
-                SS_LEFT, x+45, y+250, width-60, 40, 613);
+                SS_LEFT, x+45, y+349, width-60, 40, 613);
     } else if (app.page == 4) {
-        HWND progress = control(0, PROGRESS_CLASSW, L"", PBS_SMOOTH, x+20, y+135, width-50, 26, IDC_PROGRESS);
+        HWND progress = control(0, PROGRESS_CLASSW, L"", PBS_SMOOTH, x+20, y+220, width-50, 26, IDC_PROGRESS);
         SendMessageW(progress, PBM_SETRANGE32, 0, 1000);
-        control(0, L"STATIC", L"", SS_LEFT, x+20, y+185, width-50, 35, IDC_STATUS);
+        control(0, L"STATIC", L"", SS_LEFT, x+20, y+265, width-50, 35, IDC_STATUS);
         if (app.progress.total) SendMessageW(progress, PBM_SETPOS, app.progress.completed * 1000 / app.progress.total, 0);
     } else if (app.page == 5) {
-        const int availableHeight = std::max(160L, rect.bottom-y-144);
+        const int availableHeight = std::max(130L, rect.bottom-y-275);
         const int listWidth = std::max(350, width-202);
         app.resultsView = control(WS_EX_CLIENTEDGE, WC_LISTVIEWW, L"",
             LVS_REPORT | LVS_SHOWSELALWAYS | LVS_OWNERDATA | LVS_SINGLESEL,
-            x+2, y+100, listWidth, availableHeight, IDC_RESULTS);
+            x+2, y+202, listWidth, availableHeight, IDC_RESULTS);
         ListView_SetExtendedListViewStyle(app.resultsView, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER | LVS_EX_CHECKBOXES);
         list_result_columns(app.resultsView);
         ListView_SetItemCountEx(app.resultsView, static_cast<int>(std::min<std::size_t>(app.rows.size(), INT_MAX)), LVSICF_NOSCROLL);
         app.preview = control(WS_EX_CLIENTEDGE, L"STATIC", L"", SS_OWNERDRAW,
-            x+listWidth+8, y+100, 182, availableHeight, IDC_PREVIEW);
+            x+listWidth+8, y+202, 182, availableHeight, IDC_PREVIEW);
         button(IDC_SELECT_EACH, L"Select Duplicates in Each Group", L"Выделить дубликаты в каждой группе",
-               x+2, y+availableHeight+111, 260, 27, BS_PUSHBUTTON);
+               x+2, y+availableHeight+213, 260, 27, BS_PUSHBUTTON);
         button(IDC_DELETE, L"Delete Selected Files", L"Удалить выбранные файлы",
-               x+270, y+availableHeight+111, 200, 27, BS_PUSHBUTTON);
-        control(0, L"STATIC", L"", SS_LEFT, x+2, y+availableHeight+145, width-20, 25, IDC_STATUS);
+               x+270, y+availableHeight+213, 200, 27, BS_PUSHBUTTON);
+        control(0, L"STATIC", L"", SS_LEFT, x+2, y+availableHeight+248, width-20, 25, IDC_STATUS);
         auto summary = std::to_wstring(app.results.groups.size()) +
              tr(L" duplicate groups, ", L" групп дубликатов, ") +
              std::to_wstring(app.rows.size()) + tr(L" files", L" файлов");
@@ -411,21 +471,28 @@ void draw_page() {
     }
 
     RECT client{}; GetClientRect(app.window, &client);
-    const int bottom = client.bottom - 48;
-    HWND back = button(IDC_BACK, L"< Back", L"< Назад", client.right-316, bottom, 92, 30, BS_PUSHBUTTON);
+    const int bottom = client.bottom - 52;
+    const int start = left_pane_width() + 17;
+    HWND back = button(IDC_BACK, L"< Back", L"< Назад", start, bottom, 110, 28, BS_PUSHBUTTON);
     EnableWindow(back, app.page > 0 && app.page < 4);
-    const wchar_t* nextEn = app.page == 3 ? L"Search" : app.page == 5 ? L"Search Again" : L"Next >";
-    const wchar_t* nextRu = app.page == 3 ? L"Поиск" : app.page == 5 ? L"Искать снова" : L"Далее >";
-    HWND next = button(IDC_NEXT, nextEn, nextRu, client.right-215, bottom, 108, 30, BS_PUSHBUTTON);
-    EnableWindow(next, app.page != 4);
-    button(IDC_STOP, app.page == 4 ? L"Stop" : L"Cancel", app.page == 4 ? L"Остановить" : L"Отмена",
-           client.right-98, bottom, 86, 30, BS_PUSHBUTTON);
+    const wchar_t* nextEn = app.page == 5 ? L"Search Again" : L"Next >";
+    const wchar_t* nextRu = app.page == 5 ? L"Искать снова" : L"Далее >";
+    HWND next = button(IDC_NEXT, nextEn, nextRu, start+120, bottom, 110, 28, BS_PUSHBUTTON);
+    EnableWindow(next, app.page != 4 && app.page != 3);
+    if (app.page == 4) {
+        button(IDC_STOP, L"Stop", L"Остановить", start+240, bottom, 110, 28, BS_PUSHBUTTON);
+    } else {
+        HWND search = button(IDC_SEARCH, app.page == 5 ? L"Search Again" : L"Search",
+            app.page == 5 ? L"Искать снова" : L"Поиск", start+240, bottom, 110, 28, BS_PUSHBUTTON);
+        EnableWindow(search, app.page != 5);
+    }
 }
 
 void layout() {
     if (!app.window) return;
     RECT rc{}; GetClientRect(app.window, &rc);
-    if (app.tree) MoveWindow(app.tree, 5, 5, leftWidth-12, std::max(150L, rc.bottom-12), TRUE);
+    if (app.tree) MoveWindow(app.tree, 0, 0, left_pane_width()-1, std::max(150L, rc.bottom-22), TRUE);
+    if (app.status) MoveWindow(app.status, 0, rc.bottom-22, rc.right, 22, TRUE);
     draw_page();
 }
 
@@ -438,6 +505,7 @@ void display_progress(const dff::Progress& progress) {
     status += L" — " + std::to_wstring(progress.completed);
     if (progress.total) status += L" / " + std::to_wstring(progress.total);
     set_text(IDC_STATUS, status.c_str());
+    if (app.status) SendMessageW(app.status, SB_SETTEXTW, 0, reinterpret_cast<LPARAM>(status.c_str()));
     if (progress.total) {
         auto pos = static_cast<int>((progress.completed * 1000) / progress.total);
         if (HWND bar = GetDlgItem(app.window, IDC_PROGRESS)) SendMessageW(bar, PBM_SETPOS, pos, 0);
@@ -481,6 +549,8 @@ void begin_scan() {
 void on_scan_done() {
     if (app.worker.joinable()) app.worker.join();
     app.working = false;
+    if (app.status) SendMessageW(app.status, SB_SETTEXTW, 0,
+        reinterpret_cast<LPARAM>(tr(L"Ready", L"Готово")));
     if (app.closeWhenDone) { DestroyWindow(app.window); return; }
     if (app.results.cancelled) {
         app.page = 3;
@@ -713,10 +783,16 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM w, LPARAM l) {
         app.window = window;
         app.font = CreateFontW(-14, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
                               OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, FF_DONTCARE, L"Tahoma");
-        app.titleFont = CreateFontW(-23, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+        app.titleFont = CreateFontW(-18, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
                                    OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, FF_DONTCARE, L"Tahoma");
         app.background = CreateSolidBrush(RGB(255, 255, 255));
-        create_tree(); make_menu(); layout();
+        create_tree();
+        app.status = CreateWindowExW(0, STATUSCLASSNAMEW, L"",
+            WS_CHILD | WS_VISIBLE | SBARS_SIZEGRIP, 0, 0, 0, 0, window,
+            reinterpret_cast<HMENU>(IDC_GLOBAL_STATUS), app.instance, nullptr);
+        SendMessageW(app.status, WM_SETFONT, reinterpret_cast<WPARAM>(app.font), TRUE);
+        SendMessageW(app.status, SB_SETTEXTW, 0, reinterpret_cast<LPARAM>(tr(L"Ready", L"Готово")));
+        make_menu(); layout();
         return 0;
     case WM_SIZE:
         if (app.tree && w != SIZE_MINIMIZED) layout();
@@ -726,10 +802,37 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM w, LPARAM l) {
         dimensions->ptMinTrackSize = {900, 590};
         return 0;
     }
+    case WM_PAINT: {
+        PAINTSTRUCT paint{};
+        HDC dc = BeginPaint(window, &paint);
+        RECT client{};
+        GetClientRect(window, &client);
+        const int divider = left_pane_width();
+        RECT body{divider, 0, client.right, client.bottom-22};
+        FillRect(dc, &body, app.background);
+        TRIVERTEX colors[2] = {
+            {divider, 0, 0xe500, 0xf000, 0xff00, 0xff00},
+            {client.right, 36, 0xc800, 0xde00, 0xf200, 0xff00}
+        };
+        GRADIENT_RECT gradient{0, 1};
+        GradientFill(dc, colors, 2, &gradient, 1, GRADIENT_FILL_RECT_H);
+        HPEN line = CreatePen(PS_SOLID, 1, RGB(193, 201, 210));
+        auto old = SelectObject(dc, line);
+        MoveToEx(dc, divider-1, 0, nullptr);
+        LineTo(dc, divider-1, client.bottom-22);
+        MoveToEx(dc, divider, client.bottom-67, nullptr);
+        LineTo(dc, client.right, client.bottom-67);
+        SelectObject(dc, old);
+        DeleteObject(line);
+        EndPaint(window, &paint);
+        return 0;
+    }
     case WM_CTLCOLOREDIT:
         break;
     case WM_CTLCOLORSTATIC:
         SetBkColor(reinterpret_cast<HDC>(w), RGB(255,255,255));
+        if (reinterpret_cast<HWND>(l) == GetDlgItem(window, IDC_PAGE_TITLE))
+            SetTextColor(reinterpret_cast<HDC>(w), blue);
         return reinterpret_cast<LRESULT>(app.background);
     case WM_DRAWITEM:
         if (w == IDC_PREVIEW) { draw_preview(reinterpret_cast<DRAWITEMSTRUCT*>(l)); return TRUE; }
@@ -774,6 +877,9 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM w, LPARAM l) {
             if (app.page == 5) { app.page = 0; draw_page(); }
             else if (app.page < 3) { sync_page(); ++app.page; draw_page(); }
             else if (app.page == 3) { sync_page(); begin_scan(); }
+            return 0;
+        case IDC_SEARCH:
+            if (app.page < 4) { sync_page(); begin_scan(); }
             return 0;
         case IDC_STOP:
             if (app.working) app.cancel = true;
@@ -826,7 +932,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     Gdiplus::GdiplusStartupInput gdiplusInput;
     Gdiplus::GdiplusStartup(&app.gdiplusToken, &gdiplusInput, nullptr);
     INITCOMMONCONTROLSEX controls{sizeof(controls), ICC_TREEVIEW_CLASSES | ICC_LISTVIEW_CLASSES |
-        ICC_PROGRESS_CLASS | ICC_UPDOWN_CLASS | ICC_STANDARD_CLASSES};
+        ICC_PROGRESS_CLASS | ICC_UPDOWN_CLASS | ICC_STANDARD_CLASSES | ICC_BAR_CLASSES};
     InitCommonControlsEx(&controls);
     load_settings();
     WNDCLASSEXW klass{sizeof(klass)};
