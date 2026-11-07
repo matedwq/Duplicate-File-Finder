@@ -3,6 +3,11 @@
 #include "resource.h"
 
 IDI_MAIN ICON "app.ico"
+6100 RCDATA "assets/images.png"
+6101 RCDATA "assets/audio.png"
+6102 RCDATA "assets/video.png"
+6103 RCDATA "assets/archives.png"
+6104 RCDATA "assets/applications.png"
 1 RT_MANIFEST "app.manifest"
 
 LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
@@ -29,14 +34,14 @@ CAPTION "About"
 FONT 9, "Tahoma"
 BEGIN
     ICON IDI_MAIN, -1, 18, 25, 35, 35
-    LTEXT "Dublicate File Finder 0.1.0 x64", IDC_ABOUT_INFO, 65, 19, 214, 39
+    LTEXT "Dublicate File Finder 0.2.0 x64", IDC_ABOUT_INFO, 65, 19, 214, 39
     LTEXT "Independent duplicate file finder for Windows x64", IDC_ABOUT_DESCRIPTION, 65, 62, 220, 29
     DEFPUSHBUTTON "OK", IDOK, 228, 105, 55, 21
 END
 
 1 VERSIONINFO
- FILEVERSION 0,1,0,0
- PRODUCTVERSION 0,1,0,0
+ FILEVERSION 0,2,0,0
+ PRODUCTVERSION 0,2,0,0
  FILEFLAGSMASK 0x3fL
  FILEOS 0x40004L
  FILETYPE 0x1L
@@ -47,9 +52,9 @@ BEGIN
     BEGIN
       VALUE "CompanyName", "Independent project\0"
       VALUE "FileDescription", "Dublicate File Finder x64\0"
-      VALUE "FileVersion", "0.1.0.0\0"
+      VALUE "FileVersion", "0.2.0.0\0"
       VALUE "ProductName", "Dublicate File Finder\0"
-      VALUE "ProductVersion", "0.1.0\0"
+      VALUE "ProductVersion", "0.2.0\0"
     END
   END
   BLOCK "VarFileInfo"

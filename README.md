@@ -1,56 +1,79 @@
 # Dublicate File Finder
 
-Independent Windows x64 duplicate-file finder in C++20, inspired by the interaction model of Auslogics Duplicate File Finder 5.3.0.5.
+Самостоятельная программа поиска дубликатов для **Windows x64**, C++20 / Win32.
+Эталон интерфейса — Auslogics Duplicate File Finder **5.3.0.5**, предоставленный пользователем.
 
-**Status: 0.1.0 development preview.** This is a new implementation and not a patch, decompilation, or repackaging of the original product. Its GUI is being matched to the supplied 2012 reference. Pixel-for-pixel compatibility has **not** been verified yet.
+**Версия 0.2.0 — рабочая предварительная сборка. Полное совпадение интерфейса пока не достигнуто.**
+Это собственный движок, написанный заново; DLL старой программы ему не нужны.
 
-## Implemented in 0.1.0
+## Реализовано
 
-- Windows native GUI with the classic left-side drive/folder tree and search wizard.
-- English and Russian language selection, persisted across runs.
-- `File` menu: Exit only. `Help` menu: About only.
-- `Settings > Program Settings`: language and worker threads (1–128). No backup/archiving tab.
-- File-type filters (images, audio, video, archives, applications), minimum/maximum sizes, ignore filenames/dates.
-- Parallel partial/full content hashing followed by byte-for-byte comparison of candidate files.
-- Duplicate groups displayed with a preview, manual selection, and select-all-but-one in each group.
-- Deletion to Windows Recycle Bin or irreversible deletion, both only after explicit confirmation. Every group must retain at least one file.
-- Progress reporting, cancellation, and read-error reporting.
-- A single x64 Windows EXE linked to the static C++ runtime. Windows system libraries are used; no application DLLs need to be shipped.
+- Настраиваемые **1–128 рабочих потоков**: общая очередь обхода папок, чтение фрагментов,
+  полные хеши и окончательное побайтовое сравнение. Даже одна большая группа дубликатов
+  проверяется несколькими потоками. GUI работает отдельно; сортировка и объединение результатов последовательные.
+- Отбор по размеру, типам файлов, именам и датам; коллизия хеша сама по себе не даёт совпадения.
+- Обработка пересекающихся путей и жёстких ссылок без повторного подсчёта одного физического файла.
+  Символические ссылки и точки повторного анализа Windows пропускаются, включая junction.
+- Проверка идентификатора, размера и дат файла между стадиями. Изменившиеся файлы исключаются.
+- Русский и английский интерфейсы, переключение и число потоков в **Настройки → Настройки программы**.
+- **Файл → Выход**; **Справка → О программе**. Центра восстановления и архивации нет.
+- Классическая панель дисков, мастер поиска, исходный значок программы и исходные значки типов файлов.
+  Размеры и отступы уточнены по [ресурсам оригинала](docs/reference-layout.md).
+- Выбор копий в группах, открытие файла/папки и свойств; удаление в корзину или безвозвратно
+  после подтверждения. Проверка состояния файлов до и после подтверждения; после попытки
+  удаления требуется новый поиск. В каждой группе должна оставаться копия.
+- Отмена поиска, сообщения о проблемах чтения, обработка исключений рабочих потоков.
+- Один поставляемый EXE. C++ runtime статически слинкован; используются системные библиотеки Windows.
+  Настройки создаются в `%LOCALAPPDATA%\Dublicate File Finder\settings.ini`, рядом с EXE файлы не нужны.
 
-## Build (Visual Studio 2022)
+## Сборка в Visual Studio 2022
 
-1. Open this repository folder in Visual Studio 2022 (Desktop development with C++ installed).
-2. Select `x64` and `Release`.
-3. Configure via CMake, or run:
+Нужны компонент **Desktop development with C++**, Windows SDK и CMake 3.20+.
 
-   ```powershell
-   cmake -S . -B build -A x64
-   cmake --build build --config Release --parallel
-   ctest --test-dir build -C Release --output-on-failure
-   ```
+```powershell
+cmake -S . -B build -A x64
+cmake --build build --config Release --parallel
+ctest --test-dir build -C Release --output-on-failure
+```
 
-4. The executable is `build\Release\Dublicate File Finder.exe`.
+Результат: `build\Release\Dublicate File Finder.exe`.
+32-битная конфигурация отклоняется. GitHub Actions собирает MSVC x64, запускает тесты и
+прикладывает **только EXE** к успешной сборке. Это не установщик; файл можно запускать напрямую.
 
-GitHub Actions also builds and tests every push to `main`; its artifact contains just the EXE.
+Для проверки движка на Linux:
 
-## Accuracy and safety
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --parallel
+ctest --test-dir build --output-on-failure
+```
 
-The scanner first groups files by matching file sizes and (depending on the chosen options) names and timestamps. It then compares small samples, full hashes, and finally every byte. Hash collisions cannot by themselves cause false duplicates. Files with read errors are not declared duplicates. File contents are never modified by the scan.
+## Проверки
 
-Checking **Ignore File Names** and **Ignore File Dates** finds equal-content files regardless of metadata. Leaving those unchecked keeps strict matching criteria similar to the old Auslogics workflow.
+Тесты работают и в Release. Проверяются границы числа потоков, одинаковые результаты
+при 1/2/128 потоках, пересекающиеся корни, фильтры, Unicode-пути, жёсткие ссылки,
+циклические символические ссылки, отмена, исключения рабочих потоков, изменения файлов,
+одинаковые выборочные фрагменты при разном полном содержимом и сравнение дат.
 
-The results are not a backup. Deletion is disabled until the user selects files and confirms. The program prevents selecting every member of a duplicate group for deletion. Network drives, junctions, and files that change while scanning need special care; review the result before deleting anything.
+В облачной Linux-среде пройдены Release-тесты и AddressSanitizer/UndefinedBehaviorSanitizer.
+Windows x64 приложение и тесты дополнительно собраны Zig/Clang; Windows-тесты движка
+пройдены под Wine 10. Работа интерфейса проверяется отдельно от результатов движка.
 
-## Current limitations / next verification steps
+## Что ещё не завершено
 
-- GUI placement, original menu details, preview behavior, and localization need visual regression against the 5.3.0.5 executable on Windows.
-- Core was tested under Linux; the x64 EXE requires Windows CI compilation and then user-side visual/functional testing.
-- The current engine enumerates directories sequentially, but processes candidate files in parallel. Parallel enumeration is planned.
-- No index/cache yet. Duplicate results are kept in memory; processing extremely large trees needs benchmark testing.
-- Timestamp behavior is approximate: differences in the original 5.3.0.5 rules must be checked using the same input dataset.
-- Duplicate hard links, symlink/reparse handling, live-changing files, and unreadable files need further large-scale tests before production use.
-- Group sorting, property dialogs, advanced preview formats, original settings sub-pages, and full keyboard accessibility are still incomplete.
+- Полная визуальная и функциональная сверка с запущенной версией 5.3.0.5 на Windows.
+  В облачной среде оригинал не запустился: отсутствует 32-битный Windows runtime.
+- Меню «Вид» и сортировка результатов, все исходные команды выбора, панель инструментов,
+  исходные страницы настроек и точное оформление списка пока воспроизведены не полностью.
+- Поведение дат и полная идентичность поиска оригиналу требуют сравнения на одинаковом наборе файлов.
+- Нет постоянного индекса/кеша; список файлов хранится в памяти. Крупные наборы, NAS и
+  разные HDD/SSD требуют измерений. 128 потоков не означают ускорение в 128 раз:
+  ограничением часто становится накопитель.
+- Сканирование не создаёт моментальный снимок файловой системы: файлы могут меняться
+  после проверки. Перед удалением следует закрыть программы, изменяющие найденные файлы.
 
-## Reference software
+## Ресурсы эталона
 
-The reference application's proprietary EXE, BPL/DLL components, and translations are not part of this source repository. `src/win32/app.ico` is extracted from the reference executable provided by the user and should not be redistributed without the necessary rights. No other original files are embedded.
+Графические ресурсы происходят из предоставленной пользователем программы Auslogics.
+Их происхождение сохранено в [описании эталона](docs/reference-layout.md).
+Новый исходный код не связан с другими проектами пользователя.

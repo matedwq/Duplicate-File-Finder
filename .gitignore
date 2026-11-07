@@ -12,3 +12,4 @@
 *.ilk
 *.exe
 !src/win32/app.ico
+/build-*/

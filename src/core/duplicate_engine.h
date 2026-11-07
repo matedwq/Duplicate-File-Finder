@@ -31,6 +31,8 @@ struct File {
     std::uint64_t size = 0;
     std::int64_t modified = 0;
     std::int64_t created = 0;
+    std::uint64_t device = 0;
+    std::uint64_t identity = 0;
 };
 
 struct Group {
@@ -54,6 +56,9 @@ struct Results {
 };
 
 using ProgressCallback = std::function<void(const Progress&)>;
+
+// Revalidate an enumeration snapshot before acting on a result.
+bool unchanged(const File& file);
 
 Results find_duplicates(const std::vector<std::filesystem::path>& roots,
                         const Options& options,
