@@ -504,6 +504,7 @@ void draw_classic_control(DRAWITEMSTRUCT* item) {
         rect.left = 82; rect.right -= 26; rect.top = 14; rect.bottom -= 6;
         DrawTextW(dc, text.c_str(), -1, &rect, DT_LEFT | DT_WORDBREAK | DT_NOPREFIX);
     } else if (item->CtlID == IDC_RESULTS_SUMMARY) {
+        FillRect(dc, &rect, app.background);
         RECT header{0, 0, rect.right, 26};
         gradient(dc, header, RGB(73, 153, 239), RGB(48, 128, 211));
         HBRUSH arrow = CreateSolidBrush(RGB(48, 128, 211));

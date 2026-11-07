@@ -269,7 +269,8 @@ int main() {
             require_gui(std::filesystem::exists(file.path)==!marked.contains(file.path),"Unexpected file survived or original was removed");
         MoveWindow(window,0,0,1300,800,TRUE); pump();
         require_gui(!GetDlgItem(window,IDC_RESULTS),"Resize restored stale results");
-        Capture deletedSummary(window); deletedSummary.save(artifacts/L"deletion-summary.bmp");
+        Capture deletedSummary(GetDlgItem(window,IDC_RESULTS_SUMMARY)); deletedSummary.save(artifacts/L"deletion-summary.bmp");
+        require_gui(deletedSummary.pixel(10,35)==RGB(255,255,255),"Summary gap retained stale list pixels");
         SendMessageW(window,WM_COMMAND,IDC_SEARCH_AGAIN,0); pump();
         require_gui(app.page==0 && GetDlgItem(window,IDC_SEARCH),"Search again did not return to wizard");
 
@@ -292,7 +293,7 @@ int main() {
         require_gui(app.deletedFiles==1 && app.deleteFailures==1 && app.deletionFinished,"Partial deletion failure was not reported");
         require_gui(!GetDlgItem(window,IDC_RESULTS) && GetDlgItem(window,IDC_RESULTS_SUMMARY),"Partial deletion retained a stale list");
         require_gui(std::filesystem::exists(keep) && std::filesystem::exists(locked) && !std::filesystem::exists(remove),"Partial deletion changed unexpected files");
-        Capture failedSummary(window);failedSummary.save(artifacts/L"partial-deletion-summary.bmp");
+        Capture failedSummary(GetDlgItem(window,IDC_RESULTS_SUMMARY));failedSummary.save(artifacts/L"partial-deletion-summary.bmp");
 
         std::cerr << "STAGE captures cleanup\n";
         std::cout << "Native GUI regressions passed: expansion, lower-drive pixels, scrolling, 96-file group, band boundaries, sorting and selected identities\n";
