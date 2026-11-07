@@ -92,7 +92,7 @@ struct App {
     std::uint64_t maxValue = 1;
     bool filterMinimum = true;
     bool filterMaximum = false;
-    bool recycle = true;
+    bool recycle = false;
     dff::Progress progress;
     std::filesystem::path settingsFile;
     ULONG_PTR gdiplusToken = 0;
@@ -314,6 +314,24 @@ void collect_checked(HTREEITEM parent, std::vector<std::filesystem::path>& outpu
         if (node && (all || TreeView_GetItemState(app.tree, item, TVIS_STATEIMAGEMASK) == INDEXTOSTATEIMAGEMASK(2))) output.push_back(node->path);
         else collect_checked(item, output);
     }
+}
+
+std::vector<std::filesystem::path> selected_roots() {
+    std::vector<std::filesystem::path> roots;
+    const auto root = TreeView_GetRoot(app.tree);
+    if (root) collect_checked(root, roots);
+    if (!roots.empty()) return roots;
+
+    // A highlighted folder is also a selection in the classic UI. Resolve its
+    // stored UTF-16 path, never its displayed label or an ANSI conversion.
+    TVITEMW item{};
+    item.hItem = TreeView_GetSelection(app.tree);
+    item.mask = TVIF_PARAM;
+    if (item.hItem && TreeView_GetItem(app.tree, &item)) {
+        const auto* node = reinterpret_cast<const TreeNode*>(item.lParam);
+        if (node && !node->path.empty()) roots.push_back(node->path);
+    }
+    return roots;
 }
 
 void add_type_icon(int index, int x, int y) {
@@ -785,9 +803,7 @@ void display_progress(const dff::Progress& progress) {
 }
 
 void begin_scan() {
-    std::vector<std::filesystem::path> roots;
-    const auto mainRoot = TreeView_GetRoot(app.tree);
-    if (mainRoot) collect_checked(mainRoot, roots);
+    auto roots = selected_roots();
     if (roots.empty()) {
         notify(L"Select at least one drive or folder in the left panel.",
                L"Выберите хотя бы один диск или папку в левой панели.", MB_ICONWARNING);

@@ -4,6 +4,7 @@
 #include "../src/win32/main.cpp"
 #undef wWinMain
 #include <fstream>
+#include <chrono>
 #include <iostream>
 #include <set>
 #include <stdexcept>
@@ -113,6 +114,15 @@ int main() {
         require_gui(window, "Production window creation failed");
         MoveWindow(window, 0, 0, 1250, 760, TRUE); ShowWindow(window, SW_SHOWNOACTIVATE); pump();
 
+        require_gui(SendMessageW(GetDlgItem(window,IDC_ALL_TYPES),BM_GETCHECK,0,0)==BST_CHECKED,"Default: all file types");
+        SendMessageW(window,WM_COMMAND,IDC_NEXT,0); SendMessageW(window,WM_COMMAND,IDC_NEXT,0);
+        require_gui(SendMessageW(GetDlgItem(window,IDC_IGNORE_NAMES),BM_GETCHECK,0,0)==BST_CHECKED,"Default: ignore names");
+        require_gui(SendMessageW(GetDlgItem(window,IDC_IGNORE_DATES),BM_GETCHECK,0,0)==BST_CHECKED,"Default: ignore dates");
+        SendMessageW(window,WM_COMMAND,IDC_NEXT,0);
+        require_gui(SendMessageW(GetDlgItem(window,IDC_DELETE_PERMANENT),BM_GETCHECK,0,0)==BST_CHECKED,"Default: permanent deletion");
+        require_gui(SendMessageW(GetDlgItem(window,IDC_DELETE_RECYCLE),BM_GETCHECK,0,0)==BST_UNCHECKED,"Recycle is not default");
+        for(int i=0;i<3;++i) SendMessageW(window,WM_COMMAND,IDC_BACK,0);
+
         std::cerr << "STAGE tree expansion\n";
         TreeView_DeleteAllItems(app.tree);
         const auto treeRoot = insert_tree(TVI_ROOT, L"Disk List", {}, true);
@@ -137,6 +147,47 @@ int main() {
         Capture scrolled(app.tree); scrolled.save(artifacts/L"tree-scrolled.bmp"); check_label(scrolled,last);
         TreeView_Expand(app.tree,middle,TVE_COLLAPSE); TreeView_EnsureVisible(app.tree,before); pump();
         Capture collapsed(app.tree); check_label(collapsed,after); check_label(collapsed,last);
+
+        std::cerr << "STAGE Russian folder selection and complete GUI scans\n";
+        const auto russianRoot = root / std::filesystem::path(u8"!Проверка русских папок");
+        const auto russianFolder = russianRoot / std::filesystem::path(u8"Вложенная папка с пробелами");
+        std::filesystem::create_directories(russianFolder);
+        const auto original = russianFolder / std::filesystem::path(u8"Исходный файл ёж.bin");
+        const auto duplicate = russianFolder / std::filesystem::path(u8"Другая копия №2.bin");
+        const std::string payload(1024*1024+17,'R');
+        for(const auto& path : {original,duplicate}) {
+            std::ofstream out(path,std::ios::binary); out << payload;
+            require_gui(out.good(),"Russian fixture write failed");
+        }
+        std::filesystem::last_write_time(original, std::filesystem::file_time_type::clock::now()-std::chrono::hours(24));
+        const auto russianNode = insert_tree(treeRoot,L"!Проверка русских папок",russianRoot,false);
+        TreeView_Expand(app.tree,russianNode,TVE_EXPAND); pump();
+        const auto russianChild = TreeView_GetChild(app.tree,russianNode);
+        require_gui(russianChild,"Russian folder did not expand");
+        TVITEMW caption{}; wchar_t title[100]{}; caption.hItem=russianChild; caption.mask=TVIF_TEXT; caption.pszText=title; caption.cchTextMax=100;
+        require_gui(TreeView_GetItem(app.tree,&caption) && std::wstring(title)==L"Вложенная папка с пробелами","Russian label was not preserved");
+        TreeView_SelectItem(app.tree,russianChild); pump();
+        require_gui(selected_roots()==std::vector<std::filesystem::path>{russianFolder},"Highlighted Russian folder was ignored");
+        TreeView_SetCheckState(app.tree,before,TRUE);
+        require_gui(selected_roots()==std::vector<std::filesystem::path>{root/"before"},"Checked folder must take priority over highlight");
+        TreeView_SetCheckState(app.tree,before,FALSE);
+        TreeView_SelectItem(app.tree,treeRoot);
+        require_gui(selected_roots().empty(),"Disk List label must not implicitly select all drives");
+        for(bool useCheckbox : {true,false}) {
+            TreeView_SetCheckState(app.tree,russianChild,useCheckbox);
+            TreeView_SelectItem(app.tree,useCheckbox ? treeRoot : russianChild);
+            require_gui(selected_roots()==std::vector<std::filesystem::path>{russianFolder},"Russian root selection mismatch");
+            begin_scan();
+            const auto deadline=GetTickCount64()+15000;
+            while(app.working && GetTickCount64()<deadline) { pump(); Sleep(5); }
+            require_gui(!app.working,"Russian GUI scan timed out");
+            require_gui(app.page==5 && app.results.examined==2 && app.results.unreadable==0 && app.results.groups.size()==1,"Russian GUI scan did not find both files");
+            require_gui(app.results.groups[0].files.size()==2,"Russian duplicate group incomplete");
+            require_gui(result_text(app.results.groups[0].files[0],1)==russianFolder.native(),"Russian result path was not preserved");
+            SendMessageW(window,WM_COMMAND,IDC_SEARCH_AGAIN,0); pump();
+        }
+        TreeView_SetCheckState(app.tree,russianChild,FALSE);
+        std::cerr << "Russian checkbox and highlighted-folder scans passed with different names and dates\n";
 
         std::cerr << "STAGE result groups\n";
         const auto files = root / "files"; std::filesystem::create_directories(files);

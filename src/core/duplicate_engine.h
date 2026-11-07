@@ -17,8 +17,8 @@ enum FileKind : unsigned {
 enum class Stage { enumerating, sampling, hashing, verifying, finished };
 
 struct Options {
-    bool ignoreNames = false;
-    bool ignoreDates = false;
+    bool ignoreNames = true;
+    bool ignoreDates = true;
     bool fileTypeFilter = false;
     unsigned fileTypes = all_types;
     std::uint64_t minimumBytes = 0;
