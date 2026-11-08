@@ -1015,10 +1015,13 @@ void on_scan_done() {
 
 void select_results(int mode) {
     if (app.page != 5 || !app.resultsView) return;
+    std::vector<bool> seen(app.results.groups.size(),false);
     for (std::size_t i = 0; i < app.rows.size(); ++i) {
         const auto row = app.rows[i];
         switch (mode) {
-        case IDM_RESULTS_SELECT_EACH: app.checked[i] = row.file != 0; break;
+        case IDM_RESULTS_SELECT_EACH:
+            // Keep the first displayed file in each group, regardless of sort.
+            app.checked[i] = seen[row.group];seen[row.group]=true;break;
         case IDM_RESULTS_SELECT_ALL: app.checked[i] = true; break;
         case IDM_RESULTS_SELECT_NONE: app.checked[i] = false; break;
         case IDM_RESULTS_SELECT_INVERT: app.checked[i] = !app.checked[i]; break;

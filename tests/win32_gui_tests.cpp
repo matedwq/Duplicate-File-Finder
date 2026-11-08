@@ -145,12 +145,12 @@ struct Capture {
         require_gui(out.good(), "Screenshot write failed");
     }
 };
-void check_compact_dialog(HWND dialog,int oldWidth,int oldHeight) {
+void check_dialog_area(HWND dialog,int oldWidth,int oldHeight,double target=0.70) {
     RECT old{0,0,oldWidth,oldHeight};MapDialogRect(dialog,&old);
     AdjustWindowRectEx(&old,GetWindowLongW(dialog,GWL_STYLE),FALSE,GetWindowLongW(dialog,GWL_EXSTYLE));
     RECT current{};GetWindowRect(dialog,&current);
     const double ratio=static_cast<double>((current.right-current.left)*(current.bottom-current.top))/((old.right-old.left)*(old.bottom-old.top));
-    require_gui(ratio>=0.66 && ratio<=0.74,"Dialog area was not reduced by approximately 30 percent");
+    require_gui(std::abs(ratio-target)<=0.035,"Dialog area differs from the requested change");
 }
 LRESULT CALLBACK count_text_updates(HWND window,UINT message,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR data) {
     if(message==WM_SETTEXT) ++*reinterpret_cast<int*>(data);
@@ -221,7 +221,7 @@ int main(int argc,char** argv) {
             app.russian=russian;bool seen=false;
             DialogAnswer answer(window,IDOK);
             answer.onComplete=[&](HWND dialog) {
-                seen=true;check_compact_dialog(dialog,295,135);
+                seen=true;check_dialog_area(dialog,295,135);
                 RECT parent{},bounds{};GetWindowRect(window,&parent);GetWindowRect(dialog,&bounds);
                 require_gui(std::abs((parent.left+parent.right)-(bounds.left+bounds.right))<=2 && std::abs((parent.top+parent.bottom)-(bounds.top+bounds.bottom))<=2,"About is not centered over its owner");
                 Capture(dialog).save(artifacts/(russian?L"about-ru.bmp":L"about-en.bmp"));
@@ -355,7 +355,15 @@ int main(int argc,char** argv) {
         check_band(boundary,94,peach); check_band(boundary,95,peach);
         for(int i=96;i<99;++i)check_band(boundary,i,white);
         check_band(boundary,99,peach); check_band(boundary,100,peach);
-        SendMessageW(GetDlgItem(window,IDC_SELECT_EACH),BM_CLICK,0,0); const auto marked=checked_paths();
+        SendMessageW(GetDlgItem(window,IDC_SELECT_EACH),BM_CLICK,0,0); auto marked=checked_paths();
+        auto check_top_original=[] {
+            std::set<std::size_t> groups;
+            for(std::size_t i=0;i<app.rows.size();++i) {
+                const bool first=groups.insert(app.rows[i].group).second;
+                require_gui(app.checked[i]==!first,"Select duplicates must leave the first displayed file unchecked");
+            }
+        };
+        check_top_original();
         require_gui(marked.size()==98,"Select duplicates did not retain one copy per group");
         {
             PopupProbe menu(window);NMBCDROPDOWN arrow{};
@@ -371,6 +379,10 @@ int main(int argc,char** argv) {
         std::cerr << "STAGE sorted bands\n";
         check_band(sorted,0,peach); check_band(sorted,1,peach);
         check_band(sorted,2,white); check_band(sorted,3,white); check_band(sorted,4,white); check_band(sorted,5,peach);
+        // Re-select after changing the order: retain the current top row,
+        // not the engine's original file index or the previous bottom row.
+        SendMessageW(GetDlgItem(window,IDC_SELECT_EACH),BM_CLICK,0,0);check_top_original();
+        marked=checked_paths();
         std::cerr << "STAGE confirmed deletion and result clearing\n";
         const auto foundBeforeDelete = duplicate_totals().first;
         {
@@ -383,11 +395,11 @@ int main(int argc,char** argv) {
             require_gui(std::filesystem::exists(file.path),"Cancel deleted a file");
         {
             DialogAnswer answer(window,IDOK);
-            answer.onConfirm=[&](HWND dialog) { Capture(dialog).save(artifacts/L"deletion-confirm.bmp"); };
+            answer.onConfirm=[&](HWND dialog) { check_dialog_area(dialog,300,110);Capture(dialog).save(artifacts/L"deletion-confirm.bmp"); };
             answer.onProgress=[&](HWND dialog) {
                 wchar_t stop[32]{},path[2048]{};GetDlgItemTextW(dialog,IDC_DELETE_STOP,stop,32);GetDlgItemTextW(dialog,IDC_DELETE_PATH,path,2048);
                 require_gui(std::wstring(stop)==L"Стоп" && std::wstring(path).find(L"Проверка: ")==0,"Progress dialog was not initialized or localized");
-                check_compact_dialog(dialog,270,116);
+                check_dialog_area(dialog,226,94,1.10);
                 auto* task=reinterpret_cast<DeletionTask*>(GetWindowLongPtrW(dialog,DWLP_USER));
                 int writes=0;HWND pathControl=GetDlgItem(dialog,IDC_DELETE_PATH);
                 SetWindowSubclass(pathControl,count_text_updates,1,reinterpret_cast<DWORD_PTR>(&writes));
@@ -396,7 +408,7 @@ int main(int argc,char** argv) {
                 require_gui(writes==0,"Unchanged progress repaints its filename");
                 Capture(dialog).save(artifacts/L"deletion-progress.bmp");
             };
-            answer.onComplete=[&](HWND dialog) { check_compact_dialog(dialog,300,116);Capture(dialog).save(artifacts/L"deletion-complete.bmp"); };
+            answer.onComplete=[&](HWND dialog) { check_dialog_area(dialog,300,116);Capture(dialog).save(artifacts/L"deletion-complete.bmp"); };
             delete_selected();
             require_gui(answer.progressSeen && answer.completionSeen,"Deletion progress and completion dialogs missing");
             require_gui(answer.question.find(L"98")!=std::wstring::npos && answer.question.find(L"безвозвратно")!=std::wstring::npos,"Incorrect permanent confirmation");
@@ -427,6 +439,7 @@ int main(int argc,char** argv) {
             ~RestoreAttributes() { SetFileAttributesW(file.c_str(),attributes); }
         } restore{locked,GetFileAttributesW(locked.c_str())};
         require_gui(SetFileAttributesW(locked.c_str(),restore.attributes|FILE_ATTRIBUTE_READONLY),"Could not create readonly fixture");
+        app.sortColumn=0;app.sortDescending=false;
         app.results=dff::find_duplicates({partial},options,cancel);
         app.resultsStale=false;app.deletionFinished=false;app.deletedFiles=0;app.deleteFailures=0;
         rebuild_rows();app.page=5;sort_results();make_menu();layout();select_results(IDM_RESULTS_SELECT_EACH);
