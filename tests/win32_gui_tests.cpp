@@ -10,6 +10,7 @@
 #include <stdexcept>
 #include <dbghelp.h>
 #include <cstdio>
+#include <functional>
 
 namespace {
 LONG WINAPI crash_report(EXCEPTION_POINTERS* exception) {
@@ -44,23 +45,61 @@ void pump() {
 }
 struct DialogAnswer {
     inline static DialogAnswer* current{};
-    HWND owner{}; UINT_PTR timer{}; int response{}; bool answered=false, unexpected=false;
+    HWND owner{}; UINT_PTR timer{}; HHOOK hook{}; int response{};
+    bool answered=false, unexpected=false, progressSeen=false, completionSeen=false;
+    std::wstring question, report;
+    std::function<void(HWND)> onProgress, onConfirm, onComplete;
+    static std::wstring message_text(HWND dialog) {
+        wchar_t text[4096]{};GetDlgItemTextW(dialog,IDC_DELETE_MESSAGE,text,4096);return text;
+    }
+    static LRESULT CALLBACK activate(int code,WPARAM w,LPARAM l) {
+        if(code==HCBT_ACTIVATE && current && GetDlgItem(reinterpret_cast<HWND>(w),IDC_DELETE_BAR)) {
+            current->progressSeen=true;
+            try { if(current->onProgress) current->onProgress(reinterpret_cast<HWND>(w)); }
+            catch(...) { current->unexpected=true;SendMessageW(reinterpret_cast<HWND>(w),WM_COMMAND,IDC_DELETE_STOP,0); }
+        }
+        return CallNextHookEx(nullptr,code,w,l);
+    }
     static void CALLBACK respond(HWND owner, UINT, UINT_PTR timer, DWORD) {
         if (!current) return;
         const HWND dialog=GetLastActivePopup(owner);
         wchar_t klass[32]{}; GetClassNameW(dialog,klass,32);
         if (dialog==owner || std::wstring(klass)!=L"#32770") return;
-        const bool confirmation=GetDlgItem(dialog,IDYES) && GetDlgItem(dialog,IDNO);
-        const int command=confirmation ? current->response : IDOK;
-        current->unexpected=!confirmation;
-        current->answered=true; KillTimer(owner,timer);
-        PostMessageW(dialog,WM_COMMAND,command,0);
+        if(GetDlgItem(dialog,IDC_DELETE_BAR)) return;
+        const bool confirmation=GetDlgItem(dialog,IDC_DELETE_MESSAGE) && GetDlgItem(dialog,IDCANCEL);
+        const bool complete=GetDlgItem(dialog,IDC_DELETE_MESSAGE) && !GetDlgItem(dialog,IDCANCEL);
+        if(confirmation) {
+            if(current->answered) return;
+            current->question=message_text(dialog);current->answered=true;
+            try { if(current->onConfirm) current->onConfirm(dialog); } catch(...) { current->unexpected=true; }
+            PostMessageW(dialog,WM_COMMAND,current->response,0);
+            if(current->response==IDCANCEL) KillTimer(owner,timer);
+        } else {
+            current->unexpected=current->unexpected || !complete;
+            current->completionSeen=complete;current->report=message_text(dialog);
+            try { if(current->onComplete) current->onComplete(dialog); } catch(...) { current->unexpected=true; }
+            KillTimer(owner,timer);PostMessageW(dialog,WM_COMMAND,IDOK,0);
+        }
     }
     DialogAnswer(HWND window,int answer):owner(window),response(answer) {
         current=this;timer=SetTimer(owner,0xdfd1,10,respond);
         require_gui(timer!=0,"Confirmation timer failed");
+        hook=SetWindowsHookExW(WH_CBT,activate,nullptr,GetCurrentThreadId());
+        require_gui(hook!=nullptr,"Dialog activation hook failed");
     }
-    ~DialogAnswer() { KillTimer(owner,timer);current=nullptr; }
+    ~DialogAnswer() { KillTimer(owner,timer);UnhookWindowsHookEx(hook);current=nullptr; }
+};
+struct PopupProbe {
+    inline static PopupProbe* current{};
+    HWND owner{};UINT_PTR timer{};bool seen=false;
+    static void CALLBACK dismiss(HWND owner,UINT,UINT_PTR timer,DWORD) {
+        GUITHREADINFO info{sizeof(info)};
+        if(current && GetGUIThreadInfo(GetCurrentThreadId(),&info) && (info.flags&GUI_INMENUMODE)) {
+            current->seen=true;EndMenu();KillTimer(owner,timer);
+        }
+    }
+    explicit PopupProbe(HWND window):owner(window) { current=this;timer=SetTimer(owner,0xdfd2,10,dismiss); }
+    ~PopupProbe() { KillTimer(owner,timer);current=nullptr; }
 };
 struct Capture {
     int width{}, height{};
@@ -74,8 +113,17 @@ struct Capture {
         bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, reinterpret_cast<void**>(&pixels), nullptr, 0);
         require_gui(dc && bitmap, "DIB allocation failed"); old = SelectObject(dc, bitmap);
         std::fill_n(pixels, width*height, 0x00ff00ff);
-        RedrawWindow(window, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW);
-        SendMessageW(window, WM_PRINT, reinterpret_cast<WPARAM>(dc), PRF_CLIENT | PRF_ERASEBKGND | PRF_CHILDREN);
+        wchar_t klass[32]{};GetClassNameW(window,klass,32);
+        if(std::wstring(klass)==L"#32770") {
+            // Dialogs do not implement WM_PRINT like common controls do.
+            // Capture their actual displayed client, including native children.
+            ShowWindow(window,SW_SHOWNOACTIVATE);
+            RedrawWindow(window,nullptr,nullptr,RDW_INVALIDATE|RDW_ERASE|RDW_UPDATENOW|RDW_ALLCHILDREN);
+            HDC source=GetDC(window);BitBlt(dc,0,0,width,height,source,0,0,SRCCOPY);ReleaseDC(window,source);
+        } else {
+            RedrawWindow(window, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW);
+            SendMessageW(window, WM_PRINT, reinterpret_cast<WPARAM>(dc), PRF_CLIENT | PRF_ERASEBKGND | PRF_CHILDREN);
+        }
         GdiFlush();
     }
     ~Capture() { SelectObject(dc, old); DeleteObject(bitmap); DeleteDC(dc); }
@@ -134,6 +182,7 @@ int main() {
         require_gui(window, "Production window creation failed");
         MoveWindow(window, 0, 0, 1250, 760, TRUE); ShowWindow(window, SW_SHOWNOACTIVATE); pump();
 
+        require_gui(app.options.workers==8,"Default: eight worker threads");
         require_gui(SendMessageW(GetDlgItem(window,IDC_ALL_TYPES),BM_GETCHECK,0,0)==BST_CHECKED,"Default: all file types");
         SendMessageW(window,WM_COMMAND,IDC_NEXT,0);
         require_gui(SendMessageW(GetDlgItem(window,IDC_IGNORE_MIN),BM_GETCHECK,0,0)==BST_UNCHECKED,"Default: minimum-size exclusion must be off");
@@ -145,6 +194,38 @@ int main() {
         require_gui(SendMessageW(GetDlgItem(window,IDC_DELETE_PERMANENT),BM_GETCHECK,0,0)==BST_CHECKED,"Default: permanent deletion");
         require_gui(SendMessageW(GetDlgItem(window,IDC_DELETE_RECYCLE),BM_GETCHECK,0,0)==BST_UNCHECKED,"Recycle is not default");
         for(int i=0;i<3;++i) SendMessageW(window,WM_COMMAND,IDC_BACK,0);
+
+        std::cerr << "STAGE tree context commands and refresh\n";
+        HMENU treeMenu=create_tree_menu();
+        wchar_t refreshLabel[100]{};
+        GetMenuStringW(treeMenu,IDM_TREE_REFRESH,refreshLabel,100,MF_BYCOMMAND);
+        require_gui(GetMenuItemCount(treeMenu)==5 && std::wstring(refreshLabel)==L"Обновить\tF5","Tree context menu missing commands or shortcut");
+        DestroyMenu(treeMenu);
+        {
+            PopupProbe menu(window);NMHDR rightClick{app.tree,IDC_TREE,NM_RCLICK};
+            SendMessageW(window,WM_NOTIFY,IDC_TREE,reinterpret_cast<LPARAM>(&rightClick));
+            require_gui(menu.seen,"Right click did not open tree popup");
+        }
+        SendMessageW(window,WM_COMMAND,IDM_TREE_SELECT_ALL,0);
+        require_gui(!selected_roots().empty(),"Select all did not check drives");
+        SendMessageW(window,WM_COMMAND,IDM_TREE_SELECT_INVERT,0);
+        require_gui(selected_roots().empty(),"Invert all must clear drive checks");
+        auto realFolder=find_tree_path(root/L"tree");require_gui(realFolder,"Fixture path absent in native drive tree");
+        TreeView_Expand(app.tree,realFolder,TVE_EXPAND);
+        TreeView_SetCheckState(app.tree,realFolder,TRUE);TreeView_SelectItem(app.tree,realFolder);SetFocus(app.tree);
+        require_gui(TreeView_GetSelection(app.tree)==realFolder && TreeView_GetCheckState(app.tree,realFolder),"Refresh fixture not selected");
+        std::filesystem::create_directory(root/L"tree"/L"new folder");
+        std::filesystem::remove_all(root/L"tree"/L"nested");
+        NMTVKEYDOWN key{};key.hdr.hwndFrom=app.tree;key.hdr.idFrom=IDC_TREE;key.hdr.code=TVN_KEYDOWN;key.wVKey=VK_F5;
+        SendMessageW(window,WM_NOTIFY,IDC_TREE,reinterpret_cast<LPARAM>(&key));pump();
+        realFolder=find_tree_path(root/L"tree");
+        require_gui(realFolder && TreeView_GetSelection(app.tree)==realFolder && TreeView_GetCheckState(app.tree,realFolder),"Refresh lost selection or checks");
+        require_gui(TreeView_GetItemState(app.tree,realFolder,TVIS_EXPANDED)!=0,"Refresh collapsed expanded folder");
+        require_gui(find_tree_path(root/L"tree"/L"new folder") && !find_tree_path(root/L"tree"/L"nested"),"Refresh did not update filesystem children");
+        SendMessageW(window,WM_COMMAND,IDM_TREE_SELECT_NONE,0);
+        require_gui(selected_roots().empty() && !TreeView_GetSelection(app.tree),"Deselect all retained an implicit folder selection");
+        std::filesystem::remove(root/L"tree"/L"new folder");
+        std::filesystem::create_directories(root/L"tree"/L"nested"/L"deep");
 
         std::cerr << "STAGE tree expansion\n";
         TreeView_DeleteAllItems(app.tree);
@@ -234,8 +315,14 @@ int main() {
         check_band(boundary,94,peach); check_band(boundary,95,peach);
         for(int i=96;i<99;++i)check_band(boundary,i,white);
         check_band(boundary,99,peach); check_band(boundary,100,peach);
-        select_results(IDM_RESULTS_SELECT_EACH); const auto marked=checked_paths();
+        SendMessageW(GetDlgItem(window,IDC_SELECT_EACH),BM_CLICK,0,0); const auto marked=checked_paths();
         require_gui(marked.size()==98,"Select duplicates did not retain one copy per group");
+        {
+            PopupProbe menu(window);NMBCDROPDOWN arrow{};
+            arrow.hdr={GetDlgItem(window,IDC_SELECT_EACH),IDC_SELECT_EACH,BCN_DROPDOWN};
+            SendMessageW(window,WM_NOTIFY,IDC_SELECT_EACH,reinterpret_cast<LPARAM>(&arrow));
+            require_gui(menu.seen && checked_paths()==marked,"Split arrow must open menu without changing selection");
+        }
         SendMessageW(window,WM_COMMAND,IDM_SORT_NAME,0); SendMessageW(window,WM_COMMAND,IDM_SORT_DESCENDING,0); pump();
         require_gui(checked_paths()==marked,"Sorting moved checkmarks to different files");
         require_gui(app.results.groups[app.rows[0].group].files[app.rows[0].file].path.filename().native().front()==L'c',"Name sort did not reorder groups");
@@ -247,7 +334,7 @@ int main() {
         std::cerr << "STAGE confirmed deletion and result clearing\n";
         const auto foundBeforeDelete = duplicate_totals().first;
         {
-            DialogAnswer answer(window,IDNO);
+            DialogAnswer answer(window,IDCANCEL);
             delete_selected();
             require_gui(answer.answered && !answer.unexpected,"Cancel confirmation was not handled");
         }
@@ -255,8 +342,18 @@ int main() {
         for(const auto& group:app.results.groups) for(const auto& file:group.files)
             require_gui(std::filesystem::exists(file.path),"Cancel deleted a file");
         {
-            DialogAnswer answer(window,IDYES);
+            DialogAnswer answer(window,IDOK);
+            answer.onConfirm=[&](HWND dialog) { Capture(dialog).save(artifacts/L"deletion-confirm.bmp"); };
+            answer.onProgress=[&](HWND dialog) {
+                wchar_t stop[32]{},path[2048]{};GetDlgItemTextW(dialog,IDC_DELETE_STOP,stop,32);GetDlgItemTextW(dialog,IDC_DELETE_PATH,path,2048);
+                require_gui(std::wstring(stop)==L"Стоп" && std::wstring(path).find(L"Проверка: ")==0,"Progress dialog was not initialized or localized");
+                Capture(dialog).save(artifacts/L"deletion-progress.bmp");
+            };
+            answer.onComplete=[&](HWND dialog) { Capture(dialog).save(artifacts/L"deletion-complete.bmp"); };
             delete_selected();
+            require_gui(answer.progressSeen && answer.completionSeen,"Deletion progress and completion dialogs missing");
+            require_gui(answer.question.find(L"98")!=std::wstring::npos && answer.question.find(L"безвозвратно")!=std::wstring::npos,"Incorrect permanent confirmation");
+            require_gui(answer.report.find(L"98 файлов из 98")!=std::wstring::npos,"Completion count incorrect");
             require_gui(answer.answered && !answer.unexpected,"Deletion confirmation was not handled");
         }
         require_gui(app.deletionFinished && app.deletedFiles==98 && app.deleteFailures==0,"Deletion totals incorrect");
@@ -287,13 +384,57 @@ int main() {
         app.resultsStale=false;app.deletionFinished=false;app.deletedFiles=0;app.deleteFailures=0;
         rebuild_rows();app.page=5;sort_results();make_menu();layout();select_results(IDM_RESULTS_SELECT_EACH);
         {
-            DialogAnswer answer(window,IDYES);delete_selected();
-            require_gui(answer.answered && !answer.unexpected,"Partial deletion confirmation failed");
+            DialogAnswer answer(window,IDOK);delete_selected();
+            require_gui(answer.answered && !answer.unexpected && answer.progressSeen && answer.completionSeen,"Partial deletion dialogs failed");
+            require_gui(answer.report.find(L"1 файлов из 2")!=std::wstring::npos && answer.report.find(L"Не удалось удалить: 1")!=std::wstring::npos,"Partial deletion message omitted errors");
         }
         require_gui(app.deletedFiles==1 && app.deleteFailures==1 && app.deletionFinished,"Partial deletion failure was not reported");
         require_gui(!GetDlgItem(window,IDC_RESULTS) && GetDlgItem(window,IDC_RESULTS_SUMMARY),"Partial deletion retained a stale list");
         require_gui(std::filesystem::exists(keep) && std::filesystem::exists(locked) && !std::filesystem::exists(remove),"Partial deletion changed unexpected files");
         Capture failedSummary(GetDlgItem(window,IDC_RESULTS_SUMMARY));failedSummary.save(artifacts/L"partial-deletion-summary.bmp");
+
+        std::cerr << "STAGE stopping deletion and changed-file validation\n";
+        const auto stoppedRoot=root/L"stopped-delete";std::filesystem::create_directories(stoppedRoot);
+        const auto stopKeep=stoppedRoot/L"0-keep.bin", stopCopy=stoppedRoot/L"1-copy.bin";
+        for(const auto& file:{stopKeep,stopCopy}) { std::ofstream out(file,std::ios::binary);out<<"stop fixture"; }
+        auto prepare=[&] {
+            app.results=dff::find_duplicates({stoppedRoot},options,cancel);
+            app.resultsStale=false;app.deletionFinished=false;app.deletedFiles=0;app.deleteFailures=0;
+            app.deletionStopped=false;app.deleteUnprocessed=0;
+            rebuild_rows();app.page=5;sort_results();make_menu();layout();
+            SendMessageW(GetDlgItem(window,IDC_SELECT_EACH),BM_CLICK,0,0);
+        };
+        prepare();
+        {
+            DialogAnswer answer(window,IDOK);
+            answer.onProgress=[](HWND dialog) { SendMessageW(dialog,WM_COMMAND,IDC_DELETE_STOP,0); };
+            delete_selected();
+            require_gui(answer.progressSeen && answer.completionSeen && !answer.unexpected,"Stop dialogs missing");
+            require_gui(answer.report.find(L"остановлено")!=std::wstring::npos && answer.report.find(L"0 файлов из 1")!=std::wstring::npos,"Stopped completion text incorrect");
+        }
+        require_gui(app.deletionStopped && app.deletedFiles==0 && app.deleteUnprocessed==1,"Stop did not cancel queued deletion");
+        require_gui(std::filesystem::exists(stopKeep) && std::filesystem::exists(stopCopy),"Stop removed a queued file");
+        app.russian=false;prepare();
+        {
+            DialogAnswer answer(window,IDOK);
+            answer.onProgress=[](HWND dialog) {
+                wchar_t stop[32]{};GetDlgItemTextW(dialog,IDC_DELETE_STOP,stop,32);
+                require_gui(std::wstring(stop)==L"Stop","English progress button missing");
+                SendMessageW(dialog,WM_CLOSE,0,0);
+            };
+            delete_selected();
+            require_gui(!answer.unexpected && answer.question.find(L"permanently delete 1")!=std::wstring::npos && answer.report.find(L"stopped")!=std::wstring::npos,"English deletion dialogs missing");
+        }
+        require_gui(app.deletionStopped && app.deletedFiles==0,"Closing progress did not stop deletion");
+        app.russian=true;
+        prepare();
+        {
+            DialogAnswer answer(window,IDOK);
+            answer.onConfirm=[&](HWND) { std::ofstream out(stopKeep,std::ios::app);out<<"changed"; };
+            delete_selected();
+            require_gui(answer.report.find(L"файл изменился")!=std::wstring::npos,"Changed survivor was not reported");
+        }
+        require_gui(app.deletedFiles==0 && std::filesystem::exists(stopCopy),"Deletion used a changed survivor");
 
         std::cerr << "STAGE captures cleanup\n";
         std::cout << "Native GUI regressions passed: expansion, lower-drive pixels, scrolling, 96-file group, band boundaries, sorting and selected identities\n";

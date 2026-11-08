@@ -15,6 +15,7 @@
 #include <cwchar>
 #include <filesystem>
 #include <memory>
+#include <mutex>
 #include <map>
 #include <numeric>
 #include <sstream>
@@ -51,6 +52,8 @@ struct Row {
     bool tinted = false;
 };
 
+struct DeletionTask;
+
 struct App {
     HINSTANCE instance{};
     HWND window{};
@@ -85,6 +88,10 @@ struct App {
     std::atomic_bool cancel{false};
     std::thread worker;
     bool working = false;
+    bool deleting = false;
+    DeletionTask* activeDeletion = nullptr;
+    bool deletionStopped = false;
+    std::uint64_t deleteUnprocessed = 0;
     bool closeWhenDone = false;
     bool russian = true;
     int page = 0;
@@ -179,7 +186,7 @@ void load_settings() {
     // Runtime defaults shown in the reference screenshots.
     app.options.fileTypeFilter = false;
     app.options.fileTypes = dff::images;
-    app.options.workers = std::clamp<unsigned>(GetPrivateProfileIntW(L"General", L"Workers", 4, app.settingsFile.c_str()), 1, 128);
+    app.options.workers = std::clamp<unsigned>(GetPrivateProfileIntW(L"General", L"Workers", 8, app.settingsFile.c_str()), 1, 128);
 }
 
 int left_pane_width() {
@@ -277,8 +284,12 @@ void load_children(HTREEITEM parent) {
 void create_tree() {
     app.tree = CreateWindowExW(0, WC_TREEVIEWW, L"",
         WS_CHILD | WS_VISIBLE | WS_TABSTOP | TVS_LINESATROOT |
-        TVS_HASBUTTONS | TVS_CHECKBOXES | TVS_SHOWSELALWAYS,
+        TVS_HASBUTTONS | TVS_SHOWSELALWAYS,
         0, 0, left_pane_width()-1, 460, app.window, reinterpret_cast<HMENU>(IDC_TREE), app.instance, nullptr);
+    // Initialize the native checkbox image list before restoring saved checks.
+    // Setting TVS_CHECKBOXES at creation can defer initialization until paint,
+    // which clears check states restored immediately after a refresh.
+    SetWindowLongPtrW(app.tree,GWL_STYLE,GetWindowLongPtrW(app.tree,GWL_STYLE)|TVS_CHECKBOXES);
     SendMessageW(app.tree, WM_SETFONT, reinterpret_cast<WPARAM>(app.font), TRUE);
     TreeView_SetBkColor(app.tree, treeBackground);
     TreeView_SetTextColor(app.tree, RGB(37, 45, 54));
@@ -316,6 +327,98 @@ void collect_checked(HTREEITEM parent, std::vector<std::filesystem::path>& outpu
         if (node && (all || TreeView_GetItemState(app.tree, item, TVIS_STATEIMAGEMASK) == INDEXTOSTATEIMAGEMASK(2))) output.push_back(node->path);
         else collect_checked(item, output);
     }
+}
+
+void sync_page();
+void layout();
+
+TreeNode* tree_node(HTREEITEM item) {
+    TVITEMW info{};info.hItem=item;info.mask=TVIF_PARAM;
+    return item && TreeView_GetItem(app.tree,&info) ? reinterpret_cast<TreeNode*>(info.lParam) : nullptr;
+}
+
+template<class Visitor>
+void visit_tree(HTREEITEM item,const Visitor& visitor) {
+    if(!item) return;
+    visitor(item);
+    for(auto child=TreeView_GetChild(app.tree,item);child;child=TreeView_GetNextSibling(app.tree,child)) visit_tree(child,visitor);
+}
+
+HTREEITEM find_tree_path(const std::filesystem::path& path) {
+    std::vector<std::filesystem::path> parts;
+    for(auto p=path;!p.empty();) {
+        parts.push_back(p);const auto parent=p.parent_path();if(parent==p) break;p=parent;
+    }
+    std::reverse(parts.begin(),parts.end());
+    auto current=TreeView_GetRoot(app.tree);
+    for(const auto& part:parts) {
+        load_children(current);HTREEITEM found{};
+        for(auto child=TreeView_GetChild(app.tree,current);child;child=TreeView_GetNextSibling(app.tree,child)) {
+            const auto* node=tree_node(child);
+            if(node && _wcsicmp(node->path.c_str(),part.c_str())==0) { found=child;break; }
+        }
+        if(!found) return nullptr;current=found;
+    }
+    return current;
+}
+
+bool tree_commands_enabled() { return app.page<4 && !app.working && !app.deleting; }
+
+void refresh_tree() {
+    if(!tree_commands_enabled()) return;
+    sync_page();
+    const auto root=TreeView_GetRoot(app.tree);
+    const bool rootChecked=TreeView_GetItemState(app.tree,root,TVIS_STATEIMAGEMASK)==INDEXTOSTATEIMAGEMASK(2);
+    const bool selectedRoot=TreeView_GetSelection(app.tree)==root;
+    const bool hadFocus=GetFocus()==app.tree;
+    std::vector<std::filesystem::path> checkedPaths,expandedPaths;
+    std::filesystem::path selected;
+    if(auto* node=tree_node(TreeView_GetSelection(app.tree))) selected=node->path;
+    visit_tree(root,[&](HTREEITEM item) {
+        if(const auto* node=tree_node(item)) {
+            if(TreeView_GetItemState(app.tree,item,TVIS_STATEIMAGEMASK)==INDEXTOSTATEIMAGEMASK(2)) checkedPaths.push_back(node->path);
+            if(TreeView_GetItemState(app.tree,item,TVIS_EXPANDED)) expandedPaths.push_back(node->path);
+        }
+    });
+    const auto checks=TreeView_GetImageList(app.tree,TVSIL_STATE);
+    DestroyWindow(app.tree);app.tree=nullptr;
+    if(checks) ImageList_Destroy(checks);
+    create_tree();
+    std::sort(expandedPaths.begin(),expandedPaths.end(),[](const auto& a,const auto& b) {
+        return std::distance(a.begin(),a.end())<std::distance(b.begin(),b.end());
+    });
+    for(const auto& path:expandedPaths) if(auto item=find_tree_path(path)) TreeView_Expand(app.tree,item,TVE_EXPAND);
+    for(const auto& path:checkedPaths) if(auto item=find_tree_path(path)) TreeView_SetCheckState(app.tree,item,TRUE);
+    TreeView_SetCheckState(app.tree,TreeView_GetRoot(app.tree),rootChecked);
+    TreeView_SelectItem(app.tree,selectedRoot?TreeView_GetRoot(app.tree):selected.empty()?nullptr:find_tree_path(selected));
+    layout();if(hadFocus) SetFocus(app.tree);
+}
+
+void tree_selection(int command) {
+    if(!tree_commands_enabled()) return;
+    const auto root=TreeView_GetRoot(app.tree);
+    visit_tree(root,[&](HTREEITEM item) {
+        const bool checked=TreeView_GetItemState(app.tree,item,TVIS_STATEIMAGEMASK)==INDEXTOSTATEIMAGEMASK(2);
+        TreeView_SetCheckState(app.tree,item,command==IDM_TREE_SELECT_ALL || (command==IDM_TREE_SELECT_INVERT && !checked));
+    });
+    if(command==IDM_TREE_SELECT_INVERT) TreeView_SetCheckState(app.tree,root,FALSE);
+    if(command==IDM_TREE_SELECT_NONE) TreeView_SelectItem(app.tree,nullptr);
+}
+
+HMENU create_tree_menu() {
+    const UINT state=MF_STRING|(tree_commands_enabled()?0:MF_GRAYED);
+    HMENU menu=CreatePopupMenu();
+    AppendMenuW(menu,state,IDM_TREE_SELECT_ALL,tr(L"Select All",L"Выбрать все"));
+    AppendMenuW(menu,state,IDM_TREE_SELECT_NONE,tr(L"Deselect All",L"Отменить выбор"));
+    AppendMenuW(menu,state,IDM_TREE_SELECT_INVERT,tr(L"Invert Selection",L"Инвертировать выбор"));
+    AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
+    AppendMenuW(menu,state,IDM_TREE_REFRESH,tr(L"Refresh\tF5",L"Обновить\tF5"));
+    return menu;
+}
+
+void show_tree_menu(POINT point) {
+    HMENU menu=create_tree_menu();
+    TrackPopupMenu(menu,TPM_LEFTALIGN|TPM_RIGHTBUTTON,point.x,point.y,0,app.window,nullptr);DestroyMenu(menu);
 }
 
 std::vector<std::filesystem::path> selected_roots() {
@@ -738,9 +841,10 @@ void draw_page() {
         for (int id : {618, 616}) ShowWindow(GetDlgItem(app.window, id), SW_HIDE);
         if (app.results.groups.empty() || app.deletionFinished) {
             if (app.deletionFinished) {
-                SetWindowTextW(title, app.deleteFailures ? tr(L"Deletion completed with errors", L"Удаление завершено с ошибками") : tr(L"Deletion completed", L"Удаление завершено"));
+                SetWindowTextW(title, app.deletionStopped ? tr(L"Deletion stopped", L"Удаление остановлено") : app.deleteFailures ? tr(L"Deletion completed with errors", L"Удаление завершено с ошибками") : tr(L"Deletion completed", L"Удаление завершено"));
                 const auto detail = tr(L"Files deleted: ", L"Удалено файлов: ") + format_count(app.deletedFiles) +
                     tr(L". Could not delete: ", L". Не удалось удалить: ") + format_count(app.deleteFailures) +
+                    tr(L". Not processed: ", L". Не обработано: ") + format_count(app.deleteUnprocessed) +
                     tr(L". Search again to refresh results.", L". Для обновления результатов запустите поиск заново.");
                 set_text(IDC_PAGE_INFO, detail.c_str());
             } else {
@@ -814,6 +918,7 @@ void display_progress(const dff::Progress& progress) {
 }
 
 void begin_scan() {
+    if (app.working || app.deleting) return;
     auto roots = selected_roots();
     if (roots.empty()) {
         notify(L"Select at least one drive or folder in the left panel.",
@@ -838,6 +943,8 @@ void begin_scan() {
     app.deletedFiles = 0;
     app.deleteFailures = 0;
     app.deletionFinished = false;
+    app.deletionStopped = false;
+    app.deleteUnprocessed = 0;
     app.hintVisible = true;
     app.scanError.clear();
     app.page = 4;
@@ -903,8 +1010,10 @@ void select_results(int mode) {
     ListView_RedrawItems(app.resultsView, 0, static_cast<int>(app.rows.size())-1);
 }
 
+#include "deletion_dialogs.h"
+
 void delete_selected() {
-    if (app.working || app.page != 5 || app.resultsStale) return;
+    if (app.working || app.deleting || app.page != 5 || app.resultsStale) return;
     std::vector<std::filesystem::path> selected;
     std::vector<std::size_t> perGroup(app.results.groups.size(), 0);
     for (std::size_t i = 0; i < app.rows.size(); ++i) {
@@ -924,49 +1033,28 @@ void delete_selected() {
             return;
         }
     }
-    for (std::size_t g = 0; g < perGroup.size(); ++g) {
-        if (!perGroup[g]) continue;
-        for (const auto& file : app.results.groups[g].files) {
-            if (!dff::unchanged(file)) {
-                notify(L"A file changed or disappeared since the search. Search again before deleting.",
-                       L"После поиска файл изменился или исчез. Перед удалением выполните поиск заново.", MB_ICONWARNING);
-                return;
-            }
-        }
+    const std::wstring question = app.recycle
+        ? tr(L"You are about to move ", L"Вы собираетесь удалить в корзину ")+std::to_wstring(selected.size())+tr(L" files to the Recycle Bin. Continue?",L" файлов. Продолжить?")
+        : tr(L"You are about to permanently delete ",L"Вы собираетесь удалить безвозвратно ")+std::to_wstring(selected.size())+tr(L" files. You will not be able to recover them later. Continue?",L" файлов. Вы не сможете восстановить их в дальнейшем. Продолжить?");
+    if(DialogBoxParamW(app.instance,MAKEINTRESOURCEW(IDD_DELETE_CONFIRM),app.window,delete_message_proc,reinterpret_cast<LPARAM>(question.c_str()))!=IDOK) return;
+    DeletionTask task;task.recycle=app.recycle;
+    std::vector<const dff::File*> keepers(app.results.groups.size(),nullptr);
+    for(std::size_t i=0;i<app.rows.size();++i) if(!app.checked[i]) {
+        const auto row=app.rows[i];if(!keepers[row.group]) keepers[row.group]=&app.results.groups[row.group].files[row.file];
     }
-    const std::wstring question = tr(L"Delete selected files? ", L"Удалить выбранные файлы? ") +
-        std::to_wstring(selected.size()) +
-        (app.recycle ? tr(L" (to Recycle Bin)", L" (в корзину)") :
-                       tr(L" (PERMANENTLY)", L" (БЕЗВОЗВРАТНО)"));
-    if (MessageBoxW(app.window, question.c_str(), L"Dublicate File Finder",
-                    MB_YESNO | (app.recycle ? MB_ICONQUESTION : MB_ICONWARNING) | MB_DEFBUTTON2) != IDYES) return;
-    // Recheck after the confirmation dialog too: it may have stayed open.
-    for (std::size_t g = 0; g < perGroup.size(); ++g) {
-        if (!perGroup[g]) continue;
-        for (const auto& file : app.results.groups[g].files) if (!dff::unchanged(file)) {
-            notify(L"A file changed while awaiting confirmation. Search again before deleting.",
-                   L"Во время подтверждения файл изменился. Перед удалением выполните поиск заново.", MB_ICONWARNING);
-            return;
-        }
+    for(std::size_t i=0;i<app.rows.size();++i) if(app.checked[i]) {
+        const auto row=app.rows[i];task.items.push_back({&app.results.groups[row.group].files[row.file],keepers[row.group]});
     }
-    app.resultsStale = true;
-    std::size_t removed = 0;
-    for (const auto& path : selected) {
-        if (app.recycle) {
-            std::wstring multi = path.wstring();
-            multi.push_back(L'\0'); multi.push_back(L'\0');
-            SHFILEOPSTRUCTW operation{};
-            operation.hwnd = app.window;
-            operation.wFunc = FO_DELETE;
-            operation.pFrom = multi.c_str();
-            operation.fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT;
-            if (SHFileOperationW(&operation) == 0 && !operation.fAnyOperationsAborted) ++removed;
-        } else if (DeleteFileW(path.c_str())) {
-            ++removed;
-        }
-    }
-    app.deletedFiles += removed;
-    app.deleteFailures = selected.size() - removed;
+    for(std::size_t group=0;group<perGroup.size();++group) if(perGroup[group])
+        for(const auto& file:app.results.groups[group].files) task.validate.push_back(&file);
+    app.resultsStale=true;app.deleting=true;app.activeDeletion=&task;
+    const auto result=DialogBoxParamW(app.instance,MAKEINTRESOURCEW(IDD_DELETE_PROGRESS),app.window,delete_progress_proc,reinterpret_cast<LPARAM>(&task));
+    if(task.worker.joinable()) task.worker.join();
+    app.activeDeletion=nullptr;app.deleting=false;
+    if(app.closeWhenDone) { DestroyWindow(app.window);return; }
+    if(result==-1) { app.resultsStale=false;notify(L"Could not open deletion progress.",L"Не удалось открыть окно удаления.",MB_ICONERROR);return; }
+    app.deletedFiles+=task.removed.load();app.deleteFailures=task.failed.load();
+    app.deletionStopped=task.stopped;app.deleteUnprocessed=task.items.size()-task.completed.load();
     app.deletionFinished = true;
     // Keep the search statistics, but discard every actionable list row. No
     // stale file can be opened or selected after a completed deletion attempt.
@@ -977,6 +1065,17 @@ void delete_selected() {
     const auto status = tr(L"Files deleted: ", L"Удалено файлов: ") + format_count(app.deletedFiles) +
         tr(L"; failed: ", L"; не удалось: ") + format_count(app.deleteFailures);
     SendMessageW(app.status, SB_SETTEXTW, 0, reinterpret_cast<LPARAM>(status.c_str()));
+    std::wstring report=tr(L"Duplicate deletion ",L"Удаление дубликатов ")+
+        std::wstring(task.stopped?tr(L"stopped.",L"остановлено."):tr(L"completed.",L"завершено."));
+    report+=tr(L" Deleted ",L" Было удалено ")+std::to_wstring(task.removed.load())+tr(L" files out of ",L" файлов из ")+std::to_wstring(task.items.size())+tr(L" selected. ",L" выбранных. ");
+    if(task.removed.load()) report+=task.recycle?tr(L"Files were moved to the Recycle Bin.",L"Файлы перемещены в корзину."):tr(L"Files were permanently deleted and cannot be recovered.",L"Файлы удалены безвозвратно, вы не сможете восстановить их.");
+    else report+=tr(L"No files were deleted.",L"Файлы не удалены.");
+    if(app.deleteFailures) report+=tr(L" Could not delete: ",L" Не удалось удалить: ")+std::to_wstring(app.deleteFailures)+L".";
+    if(app.deleteUnprocessed) report+=tr(L" Not processed: ",L" Не обработано: ")+std::to_wstring(app.deleteUnprocessed)+L".";
+    if(task.validationFailed) report+=tr(L" A file changed after the search. Search again before deleting.",L" После поиска файл изменился. Выполните поиск заново.");
+    if(task.startFailed) report+=tr(L" The deletion operation could not be completed.",L" Не удалось завершить операцию удаления.");
+    DialogBoxParamW(app.instance,MAKEINTRESOURCEW(IDD_DELETE_COMPLETE),app.window,delete_message_proc,reinterpret_cast<LPARAM>(report.c_str()));
+
 
 }
 
@@ -1249,6 +1348,17 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM w, LPARAM l) {
         if (reinterpret_cast<HWND>(l) == GetDlgItem(window, IDC_PAGE_TITLE))
             SetTextColor(reinterpret_cast<HDC>(w), blue);
         return reinterpret_cast<LRESULT>(app.background);
+    case WM_CONTEXTMENU: {
+        POINT point{GET_X_LPARAM(l),GET_Y_LPARAM(l)};
+        if(reinterpret_cast<HWND>(w)==app.tree) {
+            if(point.x==-1 && point.y==-1) {point={20,20};ClientToScreen(app.tree,&point);}
+            show_tree_menu(point);return 0;
+        }
+        break;
+    }
+    case WM_KEYDOWN:
+        if(w==VK_F5) { refresh_tree();return 0; }
+        break;
     case WM_NOTIFY: {
         auto* hdr = reinterpret_cast<NMHDR*>(l);
         if (hdr->code == BCN_DROPDOWN) {
@@ -1257,6 +1367,8 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM w, LPARAM l) {
             return 0;
         }
         if (hdr->idFrom == IDC_TREE) {
+            if(hdr->code==NM_RCLICK) {POINT point{};GetCursorPos(&point);show_tree_menu(point);return TRUE;}
+            if(hdr->code==TVN_KEYDOWN && reinterpret_cast<NMTVKEYDOWN*>(l)->wVKey==VK_F5) {PostMessageW(window,WM_COMMAND,IDM_TREE_REFRESH,0);return TRUE;}
             if (hdr->code == NM_CUSTOMDRAW) {
                 auto* draw = reinterpret_cast<NMTVCUSTOMDRAW*>(l);
                 if (draw->nmcd.dwDrawStage == CDDS_PREPAINT) return CDRF_NOTIFYPOSTPAINT;
@@ -1298,7 +1410,11 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM w, LPARAM l) {
     }
     case WM_COMMAND: {
         const int id = LOWORD(w);
+        if (app.deleting && id != IDM_EXIT) return 0;
         switch (id) {
+        case IDM_TREE_SELECT_ALL: case IDM_TREE_SELECT_NONE: case IDM_TREE_SELECT_INVERT:
+            tree_selection(id);return 0;
+        case IDM_TREE_REFRESH: refresh_tree();return 0;
         case IDM_EXIT: SendMessageW(window, WM_CLOSE, 0, 0); return 0;
         case IDM_SETTINGS:
             if (app.working) { notify(L"Wait for the scan to complete or stop it first.", L"Дождитесь завершения сканирования или остановите его."); return 0; }
@@ -1325,7 +1441,7 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM w, LPARAM l) {
             if (app.working) app.cancel = true;
             else SendMessageW(window, WM_CLOSE, 0, 0);
             return 0;
-        case IDC_SELECT_EACH: selection_popup(GetDlgItem(window, IDC_SELECT_EACH)); return 0;
+        case IDC_SELECT_EACH: select_results(IDM_RESULTS_SELECT_EACH); return 0;
         case IDM_RESULTS_SELECT_EACH: case IDM_RESULTS_SELECT_ALL:
         case IDM_RESULTS_SELECT_NONE: case IDM_RESULTS_SELECT_INVERT:
             select_results(id); return 0;
@@ -1361,6 +1477,9 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM w, LPARAM l) {
     }
     case WM_SCAN_DONE: on_scan_done(); return 0;
     case WM_CLOSE:
+        if (app.deleting && app.activeDeletion) {
+            app.closeWhenDone = true; app.activeDeletion->cancel = true; return 0;
+        }
         if (app.working) {
             app.closeWhenDone = true;
             app.cancel = true;
@@ -1370,6 +1489,10 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM w, LPARAM l) {
         return 0;
     case WM_DESTROY:
         if (app.worker.joinable()) app.worker.join();
+        if(app.tree) {
+            const auto checks=TreeView_SetImageList(app.tree,nullptr,TVSIL_STATE);
+            if(checks) ImageList_Destroy(checks);
+        }
         PostQuitMessage(0);
         return 0;
     }
@@ -1427,6 +1550,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     UpdateWindow(window);
     MSG message{};
     while (GetMessageW(&message, nullptr, 0, 0) > 0) {
+        if(message.message==WM_KEYDOWN && message.wParam==VK_F5 && (message.hwnd==window || IsChild(window,message.hwnd))) {refresh_tree();continue;}
         if (IsDialogMessageW(window, &message)) continue;
         TranslateMessage(&message);
         DispatchMessageW(&message);

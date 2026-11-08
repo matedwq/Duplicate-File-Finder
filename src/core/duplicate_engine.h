@@ -23,7 +23,7 @@ struct Options {
     unsigned fileTypes = all_types;
     std::uint64_t minimumBytes = 0;
     std::uint64_t maximumBytes = UINT64_MAX;
-    unsigned workers = 4;
+    unsigned workers = 8;
 };
 
 struct File {
