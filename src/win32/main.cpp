@@ -304,9 +304,7 @@ void create_tree() {
         WS_CHILD | WS_VISIBLE | WS_TABSTOP | TVS_LINESATROOT |
         TVS_HASBUTTONS | TVS_SHOWSELALWAYS,
         0, 0, left_pane_width()-1, 460, app.window, reinterpret_cast<HMENU>(IDC_TREE), app.instance, nullptr);
-    // Initialize the native checkbox image list before restoring saved checks.
-    // Setting TVS_CHECKBOXES at creation can defer initialization until paint,
-    // which clears check states restored immediately after a refresh.
+    // Enable native checkboxes after control creation, before adding items.
     SetWindowLongPtrW(app.tree,GWL_STYLE,GetWindowLongPtrW(app.tree,GWL_STYLE)|TVS_CHECKBOXES);
     SendMessageW(app.tree, WM_SETFONT, reinterpret_cast<WPARAM>(app.font), TRUE);
     TreeView_SetBkColor(app.tree, treeBackground);
@@ -318,9 +316,11 @@ void create_tree() {
     populate_tree();
 }
 
+// Native TVM_GETITEMSTATE can also return selected/expanded bits despite its
+// mask argument. Explicitly isolate the requested bits before comparisons.
 void collect_checked(HTREEITEM parent, std::vector<std::filesystem::path>& output) {
     // The root's checkbox represents "all drives", not a filesystem path.
-    const bool all = parent == TreeView_GetRoot(app.tree) && (TreeView_GetItemState(app.tree, parent, TVIS_STATEIMAGEMASK) == INDEXTOSTATEIMAGEMASK(2));
+    const bool all = parent == TreeView_GetRoot(app.tree) && ((TreeView_GetItemState(app.tree, parent, TVIS_STATEIMAGEMASK) & TVIS_STATEIMAGEMASK) == INDEXTOSTATEIMAGEMASK(2));
     for (HTREEITEM item = TreeView_GetChild(app.tree, parent); item;
          item = TreeView_GetNextSibling(app.tree, item)) {
         TVITEMW info{};
@@ -328,7 +328,7 @@ void collect_checked(HTREEITEM parent, std::vector<std::filesystem::path>& outpu
         info.mask = TVIF_PARAM;
         if (!TreeView_GetItem(app.tree, &info)) continue;
         auto* node = reinterpret_cast<TreeNode*>(info.lParam);
-        if (node && (all || TreeView_GetItemState(app.tree, item, TVIS_STATEIMAGEMASK) == INDEXTOSTATEIMAGEMASK(2))) output.push_back(node->path);
+        if (node && (all || (TreeView_GetItemState(app.tree, item, TVIS_STATEIMAGEMASK) & TVIS_STATEIMAGEMASK) == INDEXTOSTATEIMAGEMASK(2))) output.push_back(node->path);
         else collect_checked(item, output);
     }
 }
@@ -381,7 +381,7 @@ void refresh_tree() {
     if(!tree_commands_enabled()) return;
     sync_page();
     const auto root=TreeView_GetRoot(app.tree);
-    const bool rootChecked=TreeView_GetItemState(app.tree,root,TVIS_STATEIMAGEMASK)==INDEXTOSTATEIMAGEMASK(2);
+    const bool rootChecked=(TreeView_GetItemState(app.tree,root,TVIS_STATEIMAGEMASK)&TVIS_STATEIMAGEMASK)==INDEXTOSTATEIMAGEMASK(2);
     const bool selectedRoot=TreeView_GetSelection(app.tree)==root;
     const bool hadFocus=GetFocus()==app.tree;
     std::vector<std::filesystem::path> checkedPaths,expandedPaths;
@@ -389,8 +389,8 @@ void refresh_tree() {
     if(auto* node=tree_node(TreeView_GetSelection(app.tree))) selected=node->path;
     visit_tree(root,[&](HTREEITEM item) {
         if(const auto* node=tree_node(item)) {
-            if(TreeView_GetItemState(app.tree,item,TVIS_STATEIMAGEMASK)==INDEXTOSTATEIMAGEMASK(2)) checkedPaths.push_back(node->path);
-            if(TreeView_GetItemState(app.tree,item,TVIS_EXPANDED)) expandedPaths.push_back(node->path);
+            if((TreeView_GetItemState(app.tree,item,TVIS_STATEIMAGEMASK)&TVIS_STATEIMAGEMASK)==INDEXTOSTATEIMAGEMASK(2)) checkedPaths.push_back(node->path);
+            if(TreeView_GetItemState(app.tree,item,TVIS_EXPANDED)&TVIS_EXPANDED) expandedPaths.push_back(node->path);
         }
     });
     // Refresh items in the existing native control. Keeping its initialized
@@ -401,9 +401,6 @@ void refresh_tree() {
         return std::distance(a.begin(),a.end())<std::distance(b.begin(),b.end());
     });
     for(const auto& path:expandedPaths) if(auto item=find_tree_path(path)) TreeView_Expand(app.tree,item,TVE_EXPAND);
-    // Native Windows may finish initializing checkbox states on the first
-    // paint. Complete that paint before reapplying the user's marks.
-    RedrawWindow(app.tree,nullptr,nullptr,RDW_INVALIDATE|RDW_ERASE|RDW_UPDATENOW);
     for(const auto& path:checkedPaths) if(auto item=find_tree_path(path)) TreeView_SetCheckState(app.tree,item,TRUE);
     TreeView_SetCheckState(app.tree,TreeView_GetRoot(app.tree),rootChecked);
     TreeView_SelectItem(app.tree,selectedRoot?TreeView_GetRoot(app.tree):selected.empty()?nullptr:find_tree_path(selected));
@@ -414,7 +411,7 @@ void tree_selection(int command) {
     if(!tree_commands_enabled()) return;
     const auto root=TreeView_GetRoot(app.tree);
     visit_tree(root,[&](HTREEITEM item) {
-        const bool checked=TreeView_GetItemState(app.tree,item,TVIS_STATEIMAGEMASK)==INDEXTOSTATEIMAGEMASK(2);
+        const bool checked=(TreeView_GetItemState(app.tree,item,TVIS_STATEIMAGEMASK)&TVIS_STATEIMAGEMASK)==INDEXTOSTATEIMAGEMASK(2);
         TreeView_SetCheckState(app.tree,item,command==IDM_TREE_SELECT_ALL || (command==IDM_TREE_SELECT_INVERT && !checked));
     });
     if(command==IDM_TREE_SELECT_INVERT) TreeView_SetCheckState(app.tree,root,FALSE);

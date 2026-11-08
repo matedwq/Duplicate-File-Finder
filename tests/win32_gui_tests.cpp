@@ -224,7 +224,7 @@ int main() {
         require_gui(TreeView_GetSelection(app.tree)==realFolder,"Refresh lost highlighted folder");
         std::cerr<<"Refreshed state="<<std::hex<<TreeView_GetItemState(app.tree,realFolder,TVIS_STATEIMAGEMASK)<<std::dec<<'\n';
         require_gui(TreeView_GetCheckState(app.tree,realFolder),"Refresh lost checked folder");
-        require_gui(TreeView_GetItemState(app.tree,realFolder,TVIS_EXPANDED)!=0,"Refresh collapsed expanded folder");
+        require_gui((TreeView_GetItemState(app.tree,realFolder,TVIS_EXPANDED)&TVIS_EXPANDED)!=0,"Refresh collapsed expanded folder");
         require_gui(find_tree_path(root/L"tree"/L"new folder") && !find_tree_path(root/L"tree"/L"nested"),"Refresh did not update filesystem children");
         SendMessageW(window,WM_COMMAND,IDM_TREE_SELECT_NONE,0);
         require_gui(selected_roots().empty() && !TreeView_GetSelection(app.tree),"Deselect all retained an implicit folder selection");
