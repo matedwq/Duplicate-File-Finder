@@ -66,6 +66,10 @@ struct DialogAnswer {
         wchar_t klass[32]{}; GetClassNameW(dialog,klass,32);
         if (dialog==owner || std::wstring(klass)!=L"#32770") return;
         if(GetDlgItem(dialog,IDC_DELETE_BAR)) return;
+        if(GetDlgItem(dialog,IDC_WORKERS)) {
+            try { if(current->onComplete) current->onComplete(dialog); } catch(...) { current->unexpected=true; }
+            KillTimer(owner,timer);PostMessageW(dialog,WM_COMMAND,IDCANCEL,0);return;
+        }
         if(GetDlgItem(dialog,IDC_ABOUT_INFO)) {
             try { if(current->onComplete) current->onComplete(dialog); } catch(...) { current->unexpected=true; }
             KillTimer(owner,timer);PostMessageW(dialog,WM_COMMAND,IDOK,0);return;
@@ -202,6 +206,12 @@ int main(int argc,char** argv) {
         if(argc>1 && std::string(argv[1])=="--benchmark-deletion") {
             benchmark_deletion_progress(root,window);
         } else {
+        LOGFONTW bodyFont{},headingFont{};
+        GetObjectW(app.font,sizeof(bodyFont),&bodyFont);GetObjectW(app.titleFont,sizeof(headingFont),&headingFont);
+        require_gui(std::wstring(bodyFont.lfFaceName)==L"Segoe UI" && bodyFont.lfHeight==-12,"Body font differs from the supplied Windows reference");
+        require_gui(std::wstring(headingFont.lfFaceName)==L"Segoe UI" && headingFont.lfHeight==-16,"Heading font differs from the reference");
+        for(HWND child:{app.tree,app.status,GetDlgItem(window,IDC_ALL_TYPES)})
+            require_gui(reinterpret_cast<HFONT>(SendMessageW(child,WM_GETFONT,0,0))==app.font,"Visible main control retained the previous font");
         require_gui(TreeView_GetItemHeight(app.tree)>=22,"Tree directory spacing remains too tight");
         require_gui(app.options.workers==8,"Default: eight worker threads");
         require_gui(SendMessageW(GetDlgItem(window,IDC_ALL_TYPES),BM_GETCHECK,0,0)==BST_CHECKED,"Default: all file types");
@@ -215,6 +225,27 @@ int main(int argc,char** argv) {
         require_gui(SendMessageW(GetDlgItem(window,IDC_DELETE_PERMANENT),BM_GETCHECK,0,0)==BST_CHECKED,"Default: permanent deletion");
         require_gui(SendMessageW(GetDlgItem(window,IDC_DELETE_RECYCLE),BM_GETCHECK,0,0)==BST_UNCHECKED,"Recycle is not default");
         for(int i=0;i<3;++i) SendMessageW(window,WM_COMMAND,IDC_BACK,0);
+
+        std::cerr << "STAGE compact centered Settings dialog and common font\n";
+        for(bool russian:{true,false}) {
+            app.russian=russian;bool seen=false;
+            DialogAnswer answer(window,IDCANCEL);
+            answer.onComplete=[&](HWND dialog) {
+                seen=true;check_dialog_area(dialog,335,170);
+                RECT parent{},bounds{};GetWindowRect(window,&parent);GetWindowRect(dialog,&bounds);
+                require_gui(std::abs((parent.left+parent.right)-(bounds.left+bounds.right))<=2 && std::abs((parent.top+parent.bottom)-(bounds.top+bounds.bottom))<=2,"Settings are not centered over the main window");
+                for(int id:{IDC_SETTINGS_LANGUAGE_TEXT,IDC_LANGUAGE,IDC_SETTINGS_WORKERS_TEXT,IDC_WORKERS,IDC_SETTINGS_NOTE,IDOK,IDCANCEL})
+                    require_gui(reinterpret_cast<HFONT>(SendDlgItemMessageW(dialog,id,WM_GETFONT,0,0))==app.font,"Settings control retained the previous font");
+                require_gui(SendDlgItemMessageW(dialog,IDC_LANGUAGE,CB_GETCOUNT,0,0)==2 && SendDlgItemMessageW(dialog,IDC_LANGUAGE,CB_GETCURSEL,0,0)==(russian?0:1),"Settings language selector changed");
+                require_gui(GetDlgItemInt(dialog,IDC_WORKERS,nullptr,FALSE)==8,"Settings worker count changed");
+                int minimum=0,maximum=0;SendDlgItemMessageW(dialog,IDC_SPIN_WORKERS,UDM_GETRANGE32,reinterpret_cast<WPARAM>(&minimum),reinterpret_cast<LPARAM>(&maximum));
+                require_gui(minimum==1 && maximum==128,"Compact settings changed the thread range");
+                Capture(dialog).save(artifacts/(russian?L"settings-ru.bmp":L"settings-en.bmp"));
+            };
+            SendMessageW(window,WM_COMMAND,IDM_SETTINGS,0);
+            require_gui(seen && !answer.unexpected,"Compact settings failed");
+        }
+        app.russian=true;
 
         std::cerr << "STAGE compact centered About dialog\n";
         for(bool russian:{true,false}) {

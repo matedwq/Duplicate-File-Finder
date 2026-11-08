@@ -774,7 +774,7 @@ void draw_page() {
         L"Перед удалением проверьте найденные группы дубликатов."
     };
     control(0, L"STATIC", app.russian ? infoRu[app.page] : infoEn[app.page],
-            SS_LEFT, x, y+45, width, 39, IDC_PAGE_INFO);
+            SS_LEFT, x, y+45, width, 54, IDC_PAGE_INFO);
 
     const wchar_t* subtitleEn[] = {
         L"Select which types of duplicate files should be found:",
@@ -1030,6 +1030,14 @@ void select_results(int mode) {
     ListView_RedrawItems(app.resultsView, 0, static_cast<int>(app.rows.size())-1);
 }
 
+// Keep the dialog templates' geometry while applying the same visible font
+// as the main window. The template font remains only the DLU sizing basis.
+void apply_dialog_font(HWND dialog) {
+    EnumChildWindows(dialog,[](HWND child,LPARAM font)->BOOL {
+        SendMessageW(child,WM_SETFONT,static_cast<WPARAM>(font),TRUE);return TRUE;
+    },reinterpret_cast<LPARAM>(app.font));
+}
+
 #include "deletion_dialogs.h"
 
 void delete_selected() {
@@ -1119,6 +1127,7 @@ void results_click(bool doubleClick) {
 INT_PTR CALLBACK settings_proc(HWND dialog, UINT message, WPARAM w, LPARAM) {
     switch (message) {
     case WM_INITDIALOG: {
+        apply_dialog_font(dialog);center_dialog(dialog);
         SetWindowTextW(dialog, tr(L"Program Settings", L"Настройки программы"));
         SetDlgItemTextW(dialog, IDC_SETTINGS_GENERAL, tr(L"General", L"Общие"));
         SetDlgItemTextW(dialog, IDC_SETTINGS_LANGUAGE_TEXT, tr(L"Language:", L"Язык интерфейса:"));
@@ -1160,7 +1169,7 @@ INT_PTR CALLBACK settings_proc(HWND dialog, UINT message, WPARAM w, LPARAM) {
 
 INT_PTR CALLBACK about_proc(HWND dialog, UINT message, WPARAM w, LPARAM) {
     if (message == WM_INITDIALOG) {
-        center_dialog(dialog);
+        apply_dialog_font(dialog);center_dialog(dialog);
         SetWindowTextW(dialog, tr(L"About", L"О программе"));
         SetDlgItemTextW(dialog, IDC_ABOUT_DESCRIPTION,
             tr(L"Independent duplicate file finder for Windows x64",
@@ -1299,11 +1308,11 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM w, LPARAM l) {
     switch (message) {
     case WM_CREATE:
         app.window = window;
-        app.font = CreateFontW(-11, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
-                              OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, FF_DONTCARE, L"Tahoma");
-        app.boldFont = CreateFontW(-11, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, FF_DONTCARE, L"Tahoma");
-        app.titleFont = CreateFontW(-18, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
-                                   OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, FF_DONTCARE, L"Tahoma");
+        app.font = CreateFontW(-12, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                              OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, FF_DONTCARE, L"Segoe UI");
+        app.boldFont = CreateFontW(-12, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, FF_DONTCARE, L"Segoe UI");
+        app.titleFont = CreateFontW(-16, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+                                   OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, FF_DONTCARE, L"Segoe UI");
         app.background = CreateSolidBrush(RGB(255, 255, 255));
         create_tree();
         app.status = CreateWindowExW(0, STATUSCLASSNAMEW, L"",

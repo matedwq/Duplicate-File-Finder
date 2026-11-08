@@ -36,6 +36,7 @@ void paint_dialog_background(HWND dialog,HDC dc) {
 
 INT_PTR CALLBACK delete_message_proc(HWND dialog,UINT message,WPARAM w,LPARAM l) {
     if(message==WM_INITDIALOG) {
+        apply_dialog_font(dialog);
         SetDlgItemTextW(dialog,IDC_DELETE_MESSAGE,reinterpret_cast<const wchar_t*>(l));
         // Error and cancellation details may need more lines than the normal
         // success notification. Grow the body rather than clipping the report.
@@ -132,6 +133,7 @@ INT_PTR CALLBACK delete_progress_proc(HWND dialog,UINT message,WPARAM w,LPARAM l
     auto* task=reinterpret_cast<DeletionTask*>(GetWindowLongPtrW(dialog,DWLP_USER));
     if(message==WM_INITDIALOG) {
         task=reinterpret_cast<DeletionTask*>(l);task->dialog=dialog;SetWindowLongPtrW(dialog,DWLP_USER,l);
+        apply_dialog_font(dialog);
         center_dialog(dialog);SetDlgItemTextW(dialog,IDC_DELETE_STOP,tr(L"Stop",L"Стоп"));
         SendDlgItemMessageW(dialog,IDC_DELETE_BAR,PBM_SETRANGE32,0,1000);
         update_delete_progress(dialog,*task);
