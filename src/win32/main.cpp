@@ -345,8 +345,17 @@ void visit_tree(HTREEITEM item,const Visitor& visitor) {
 }
 
 HTREEITEM find_tree_path(const std::filesystem::path& path) {
+    // TEMP and shell paths may contain 8.3 components, whereas enumeration
+    // supplies long names. Compare the same native spelling at each level.
+    auto normalized=path;
+    const auto length=GetLongPathNameW(path.c_str(),nullptr,0);
+    if(length) {
+        std::wstring full(length,L'\0');
+        const auto written=GetLongPathNameW(path.c_str(),full.data(),length);
+        if(written && written<length) {full.resize(written);normalized=full;}
+    }
     std::vector<std::filesystem::path> parts;
-    for(auto p=path;!p.empty();) {
+    for(auto p=normalized;!p.empty();) {
         parts.push_back(p);const auto parent=p.parent_path();if(parent==p) break;p=parent;
     }
     std::reverse(parts.begin(),parts.end());
