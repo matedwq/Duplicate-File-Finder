@@ -214,6 +214,7 @@ int main() {
         TreeView_Expand(app.tree,realFolder,TVE_EXPAND);
         TreeView_SetCheckState(app.tree,realFolder,TRUE);TreeView_SelectItem(app.tree,realFolder);SetFocus(app.tree);
         require_gui(TreeView_GetSelection(app.tree)==realFolder && TreeView_GetCheckState(app.tree,realFolder),"Refresh fixture not selected");
+        std::cerr<<"Refresh fixture state="<<std::hex<<TreeView_GetItemState(app.tree,realFolder,TVIS_STATEIMAGEMASK)<<std::dec<<'\n';
         std::filesystem::create_directory(root/L"tree"/L"new folder");
         std::filesystem::remove_all(root/L"tree"/L"nested");
         NMTVKEYDOWN key{};key.hdr.hwndFrom=app.tree;key.hdr.idFrom=IDC_TREE;key.hdr.code=TVN_KEYDOWN;key.wVKey=VK_F5;
@@ -221,6 +222,7 @@ int main() {
         realFolder=find_tree_path(root/L"tree");
         require_gui(realFolder,"Refreshed folder missing");
         require_gui(TreeView_GetSelection(app.tree)==realFolder,"Refresh lost highlighted folder");
+        std::cerr<<"Refreshed state="<<std::hex<<TreeView_GetItemState(app.tree,realFolder,TVIS_STATEIMAGEMASK)<<std::dec<<'\n';
         require_gui(TreeView_GetCheckState(app.tree,realFolder),"Refresh lost checked folder");
         require_gui(TreeView_GetItemState(app.tree,realFolder,TVIS_EXPANDED)!=0,"Refresh collapsed expanded folder");
         require_gui(find_tree_path(root/L"tree"/L"new folder") && !find_tree_path(root/L"tree"/L"nested"),"Refresh did not update filesystem children");

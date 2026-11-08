@@ -281,6 +281,24 @@ void load_children(HTREEITEM parent) {
     for (const auto& folder : folders) insert_tree(parent, folder.filename().wstring(), folder, false);
 }
 
+void populate_tree() {
+    const auto root = insert_tree(TVI_ROOT, tr(L"Disk List", L"Список дисков"), {}, true);
+    wchar_t drives[1024]{};
+    const DWORD length = GetLogicalDriveStringsW(1024, drives);
+    if (length && length < 1024) {
+        for (const wchar_t* p = drives; *p; p += wcslen(p)+1) {
+            const auto type = GetDriveTypeW(p);
+            if (type != DRIVE_FIXED && type != DRIVE_REMOVABLE && type != DRIVE_REMOTE) continue;
+            wchar_t label[256]{};
+            GetVolumeInformationW(p, label, 256, nullptr, nullptr, nullptr, nullptr, 0);
+            std::wstring title = (label[0] ? std::wstring(label) : std::wstring(tr(L"Local Disk", L"Локальный диск"))) + L" (" + std::wstring(p, 2) + L")";
+            insert_tree(root, title, p, false);
+        }
+    }
+    TreeView_Expand(app.tree, root, TVE_EXPAND);
+
+}
+
 void create_tree() {
     app.tree = CreateWindowExW(0, WC_TREEVIEWW, L"",
         WS_CHILD | WS_VISIBLE | WS_TABSTOP | TVS_LINESATROOT |
@@ -297,21 +315,7 @@ void create_tree() {
     auto sysList = reinterpret_cast<HIMAGELIST>(SHGetFileInfoW(L"C:\\", FILE_ATTRIBUTE_DIRECTORY,
         &sysListInfo, sizeof(sysListInfo), SHGFI_SYSICONINDEX | SHGFI_SMALLICON | SHGFI_USEFILEATTRIBUTES));
     if (sysList) TreeView_SetImageList(app.tree, sysList, TVSIL_NORMAL);
-    const auto root = insert_tree(TVI_ROOT, tr(L"Disk List", L"Список дисков"), {}, true);
-    wchar_t drives[1024]{};
-    const DWORD length = GetLogicalDriveStringsW(1024, drives);
-    if (length && length < 1024) {
-        for (const wchar_t* p = drives; *p; p += wcslen(p)+1) {
-            const auto type = GetDriveTypeW(p);
-            if (type != DRIVE_FIXED && type != DRIVE_REMOVABLE && type != DRIVE_REMOTE) continue;
-            wchar_t label[256]{};
-            GetVolumeInformationW(p, label, 256, nullptr, nullptr, nullptr, nullptr, 0);
-            std::wstring title = (label[0] ? std::wstring(label) : std::wstring(tr(L"Local Disk", L"Локальный диск"))) + L" (" + std::wstring(p, 2) + L")";
-            insert_tree(root, title, p, false);
-        }
-    }
-    TreeView_Expand(app.tree, root, TVE_EXPAND);
-
+    populate_tree();
 }
 
 void collect_checked(HTREEITEM parent, std::vector<std::filesystem::path>& output) {
@@ -389,10 +393,10 @@ void refresh_tree() {
             if(TreeView_GetItemState(app.tree,item,TVIS_EXPANDED)) expandedPaths.push_back(node->path);
         }
     });
-    const auto checks=TreeView_GetImageList(app.tree,TVSIL_STATE);
-    DestroyWindow(app.tree);app.tree=nullptr;
-    if(checks) ImageList_Destroy(checks);
-    create_tree();
+    // Refresh items in the existing native control. Keeping its initialized
+    // checkbox image list also preserves the native focus and scroll machinery.
+    TreeView_DeleteAllItems(app.tree);
+    populate_tree();
     std::sort(expandedPaths.begin(),expandedPaths.end(),[](const auto& a,const auto& b) {
         return std::distance(a.begin(),a.end())<std::distance(b.begin(),b.end());
     });
