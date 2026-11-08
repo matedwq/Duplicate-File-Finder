@@ -24,6 +24,9 @@ struct Options {
     std::uint64_t minimumBytes = 0;
     std::uint64_t maximumBytes = UINT64_MAX;
     unsigned workers = 8;
+    // Prune these directory boundaries during traversal. An explicit root
+    // nested inside a pruned directory may re-include that smaller subtree.
+    std::vector<std::filesystem::path> excludedDirectories;
 };
 
 struct File {

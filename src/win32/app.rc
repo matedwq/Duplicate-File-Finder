@@ -39,7 +39,7 @@ CAPTION "About"
 FONT 9, "Tahoma"
 BEGIN
     ICON IDI_MAIN, -1, 14, 20, 29, 29
-    LTEXT "Dublicate File Finder 0.4.3 x64", IDC_ABOUT_INFO, 54, 16, 181, 29
+    LTEXT "Dublicate File Finder 0.4.4 x64", IDC_ABOUT_INFO, 54, 16, 181, 29
     LTEXT "Independent duplicate file finder for Windows x64", IDC_ABOUT_DESCRIPTION, 54, 49, 181, 32
     DEFPUSHBUTTON "OK", IDOK, 180, 86, 55, 18
 END
@@ -77,8 +77,8 @@ BEGIN
 END
 
 1 VERSIONINFO
- FILEVERSION 0,4,3,0
- PRODUCTVERSION 0,4,3,0
+ FILEVERSION 0,4,4,0
+ PRODUCTVERSION 0,4,4,0
  FILEFLAGSMASK 0x3fL
  FILEOS 0x40004L
  FILETYPE 0x1L
@@ -89,9 +89,9 @@ BEGIN
     BEGIN
       VALUE "CompanyName", "Independent project\0"
       VALUE "FileDescription", "Dublicate File Finder x64\0"
-      VALUE "FileVersion", "0.4.3.0\0"
+      VALUE "FileVersion", "0.4.4.0\0"
       VALUE "ProductName", "Dublicate File Finder\0"
-      VALUE "ProductVersion", "0.4.3\0"
+      VALUE "ProductVersion", "0.4.4\0"
     END
   END
   BLOCK "VarFileInfo"

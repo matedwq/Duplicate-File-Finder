@@ -228,7 +228,12 @@ Results find_duplicates(const std::vector<std::filesystem::path>& roots,
     std::mutex queueMutex, filesMutex;
     std::condition_variable ready;
     std::deque<std::filesystem::path> pending;
-    std::set<PathKey> visited;
+    std::set<PathKey> visited,excluded;
+    for(const auto& directory:options.excludedDirectories) {
+        std::error_code ec;const auto absolute=std::filesystem::absolute(directory,ec);
+        if(ec) throw std::filesystem::filesystem_error("Cannot resolve excluded directory",directory,ec);
+        excluded.insert(path_key(absolute));
+    }
     std::size_t active = 0;
     bool enumerationFailed = false;
     for (const auto& root : roots) {
@@ -250,7 +255,8 @@ Results find_duplicates(const std::vector<std::filesystem::path>& roots,
                     if (cancel.load() || enumerationFailed || (pending.empty() && !active)) return;
                     if (pending.empty()) continue;
                     path = std::move(pending.front()); pending.pop_front();
-                    if (!visited.insert(path_key(path)).second) continue;
+                    auto key=path_key(path);
+                    if(excluded.contains(key) || !visited.insert(std::move(key)).second) continue;
                     ++active;
                 }
                 std::error_code ec;

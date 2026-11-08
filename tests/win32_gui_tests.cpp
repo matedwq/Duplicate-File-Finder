@@ -160,6 +160,18 @@ LRESULT CALLBACK count_text_updates(HWND window,UINT message,WPARAM w,LPARAM l,U
     if(message==WM_SETTEXT) ++*reinterpret_cast<int*>(data);
     return DefSubclassProc(window,message,w,l);
 }
+void click_tree_checkbox(HTREEITEM item) {
+    TreeView_EnsureVisible(app.tree,item);pump();RECT row{};
+    require_gui(TreeView_GetItemRect(app.tree,item,&row,FALSE),"Checkbox row missing");
+    for(int x=0;x<400;++x) {
+        TVHITTESTINFO hit{};hit.pt={x,(row.top+row.bottom)/2};TreeView_HitTest(app.tree,&hit);
+        if(hit.hItem==item && (hit.flags&TVHT_ONITEMSTATEICON)) {
+            SendMessageW(app.tree,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(x,hit.pt.y));
+            SendMessageW(app.tree,WM_LBUTTONUP,0,MAKELPARAM(x,hit.pt.y));pump();return;
+        }
+    }
+    throw std::runtime_error("Native checkbox hit target missing");
+}
 std::set<std::filesystem::path> checked_paths() {
     std::set<std::filesystem::path> paths;
     for (std::size_t i = 0; i < app.rows.size(); ++i) if (app.checked[i]) {
@@ -198,6 +210,11 @@ int main(int argc,char** argv) {
     int result = 0;
     try {
         std::filesystem::create_directories(root / "tree" / "nested" / "deep");
+        const auto hierarchy=root/std::filesystem::path(u8"Выбор папок");
+        for(const auto& name:{L"0.bin",L"a-selected/deep/a.bin",L"b-excluded/hidden.bin",L"b-excluded/inner/again.bin"}) {
+            const auto file=hierarchy/name;std::filesystem::create_directories(file.parent_path());
+            std::ofstream out(file,std::ios::binary);out<<"identical hierarchy contents";
+        }
         std::filesystem::create_directories(artifacts);
         window = create_application_window(GetModuleHandleW(nullptr), false);
         require_gui(window, "Production window creation failed");
@@ -297,6 +314,59 @@ int main(int argc,char** argv) {
         require_gui(selected_roots().empty() && !TreeView_GetSelection(app.tree),"Deselect all retained an implicit folder selection");
         std::filesystem::remove(root/L"tree"/L"new folder");
         std::filesystem::create_directories(root/L"tree"/L"nested"/L"deep");
+
+        std::cerr << "STAGE cascading and partial folder selection\n";
+        auto hierarchyNode=find_tree_path(hierarchy);require_gui(hierarchyNode,"Hierarchy fixture missing");
+        const auto hierarchyPath=tree_node(hierarchyNode)->path;
+        auto included=find_tree_path(hierarchyPath/L"a-selected"/L"deep");
+        auto excluded=find_tree_path(hierarchyPath/L"b-excluded");
+        TreeView_Expand(app.tree,hierarchyNode,TVE_EXPAND);
+        click_tree_checkbox(hierarchyNode);
+        require_gui(tree_check_state(hierarchyNode)==2 && tree_check_state(included)==2 && tree_check_state(excluded)==2,"Checking parent did not check loaded descendants");
+        require_gui(!tree_node(excluded)->loaded,"Checking parent eagerly enumerated collapsed subfolders");
+        TreeView_Expand(app.tree,excluded,TVE_EXPAND);pump();
+        auto inner=find_tree_path(hierarchyPath/L"b-excluded"/L"inner");
+        require_gui(inner && tree_check_state(inner)==2,"Newly expanded child did not inherit the checked parent");
+        click_tree_checkbox(excluded);
+        require_gui(tree_check_state(hierarchyNode)==3 && tree_check_state(excluded)==1 && tree_check_state(inner)==1,"Clearing child did not make parent partial or clear descendants");
+        auto plan=selected_directories();
+        require_gui(plan.roots==std::vector<std::filesystem::path>{hierarchyPath} && plan.excluded==std::vector<std::filesystem::path>{hierarchyPath/L"b-excluded"},"Partial selection lost exclusion boundaries");
+        auto scan_hierarchy=[&](std::uint64_t count) {
+            begin_scan();const auto deadline=GetTickCount64()+15000;
+            while(app.working && GetTickCount64()<deadline) {pump();Sleep(5);}
+            require_gui(!app.working && app.results.examined==count && app.results.groups.size()==1,"Partial selection scanned excluded files");
+            SendMessageW(window,WM_COMMAND,IDC_SEARCH_AGAIN,0);pump();
+        };
+        scan_hierarchy(2);
+        click_tree_checkbox(inner);
+        require_gui(tree_check_state(excluded)==3 && tree_check_state(hierarchyNode)==3,"Nested re-inclusion did not retain partial ancestors");
+        scan_hierarchy(3);
+        {
+            Capture partial(app.tree);partial.save(artifacts/L"tree-partial-selection.bmp");
+            for(int i=0;i<partial.width*partial.height;++i)
+                require_gui((partial.pixels[i]&0x00ffffff)!=0x00ff00ff,"Tree checkbox transparency leaked its mask color");
+            RECT row{};TreeView_GetItemRect(app.tree,hierarchyNode,&row,FALSE);
+            bool readable=false;
+            for(int x=0;x<partial.width;++x) {
+                TVHITTESTINFO hit{};hit.pt={x,(row.top+row.bottom)/2};TreeView_HitTest(app.tree,&hit);
+                if(hit.hItem==hierarchyNode && (hit.flags&TVHT_ONITEMSTATEICON)) {
+                    for(int y=row.top;y<row.bottom;++y) if(partial.pixel(x,y)==RGB(255,255,255)) readable=true;
+                }
+            }
+            require_gui(readable,"Partial checkbox lost its white frame and became a solid bitmap");
+        }
+        refresh_tree();pump();
+        hierarchyNode=find_tree_path(hierarchyPath);excluded=find_tree_path(hierarchyPath/L"b-excluded");inner=find_tree_path(hierarchyPath/L"b-excluded"/L"inner");
+        require_gui(tree_check_state(hierarchyNode)==3 && tree_check_state(excluded)==3 && tree_check_state(inner)==2,"F5 lost a partial selection or nested re-inclusion");
+        scan_hierarchy(3);
+        TreeView_SelectItem(app.tree,inner);SendMessageW(app.tree,WM_KEYDOWN,VK_SPACE,0);pump();
+        require_gui(tree_check_state(inner)==1 && tree_check_state(excluded)==1 && tree_check_state(hierarchyNode)==3,"Space did not clear child and update ancestors");
+        click_tree_checkbox(hierarchyNode);
+        require_gui(tree_check_state(hierarchyNode)==2 && tree_check_state(inner)==2 && tree_check_state(excluded)==2,"Clicking partial parent did not select the whole subtree");
+        Capture(app.tree).save(artifacts/L"tree-all-selected.bmp");
+        click_tree_checkbox(hierarchyNode);
+        require_gui(tree_check_state(hierarchyNode)==1 && tree_check_state(inner)==1 && selected_roots().empty(),"Clearing parent retained descendants or implicitly selected its highlighted row");
+        tree_selection(IDM_TREE_SELECT_NONE);
 
         std::cerr << "STAGE tree expansion\n";
         TreeView_DeleteAllItems(app.tree);

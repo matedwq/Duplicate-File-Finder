@@ -43,6 +43,7 @@ constexpr wchar_t className[] = L"DublicateFileFinderWindow";
 struct TreeNode {
     std::filesystem::path path;
     bool loaded = false;
+    bool include = false;
 };
 
 struct Row {
@@ -66,6 +67,9 @@ struct App {
     HMENU menu{};
     std::vector<HWND> controls;
     bool buildingPage = false;
+    bool updatingTreeChecks = false;
+    bool treeRootIncluded = false;
+    bool treeCheckboxAction = false;
     std::vector<HBITMAP> pageIcons;
     int paneWidth = 520;
     bool hintVisible = true;
@@ -241,14 +245,18 @@ void make_menu() {
     }
 }
 
+#include "tree_selection.h"
+
 HTREEITEM insert_tree(HTREEITEM parent, const std::wstring& title, const std::filesystem::path& path, bool placeholder) {
-    auto* node = placeholder ? nullptr : new TreeNode{path, false};
+    const bool included=parent==TVI_ROOT?app.treeRootIncluded:tree_included(parent);
+    auto* node = placeholder ? nullptr : new TreeNode{path, false, included};
     TVINSERTSTRUCTW item{};
     item.hParent = parent;
     item.hInsertAfter = TVI_LAST;
-    item.item.mask = TVIF_TEXT | TVIF_PARAM | TVIF_CHILDREN | TVIF_IMAGE | TVIF_SELECTEDIMAGE;
+    item.item.mask = TVIF_TEXT | TVIF_PARAM | TVIF_CHILDREN | TVIF_IMAGE | TVIF_SELECTEDIMAGE | TVIF_STATE;
     item.item.pszText = const_cast<LPWSTR>(title.c_str());
     item.item.lParam = reinterpret_cast<LPARAM>(node);
+    item.item.stateMask=TVIS_STATEIMAGEMASK;item.item.state=INDEXTOSTATEIMAGEMASK(included?2:1);
     // cChildren=0 on the root concealed its already-inserted drives: the
     // TreeView could not show an expand button even after TVE_EXPAND.
     item.item.cChildren = 1;
@@ -303,8 +311,8 @@ void create_tree() {
         WS_CHILD | WS_VISIBLE | WS_TABSTOP | TVS_LINESATROOT |
         TVS_HASBUTTONS | TVS_SHOWSELALWAYS,
         0, 0, left_pane_width()-1, 460, app.window, reinterpret_cast<HMENU>(IDC_TREE), app.instance, nullptr);
-    // Enable native checkboxes after control creation, before adding items.
-    SetWindowLongPtrW(app.tree,GWL_STYLE,GetWindowLongPtrW(app.tree,GWL_STYLE)|TVS_CHECKBOXES);
+    create_tree_checks();
+    SetWindowSubclass(app.tree,tree_input_proc,1,0);
     SendMessageW(app.tree, WM_SETFONT, reinterpret_cast<WPARAM>(app.font), TRUE);
     // Match the reference tree's looser vertical spacing (22 px at 96 DPI).
     HDC treeDC=GetDC(app.tree);
@@ -320,30 +328,8 @@ void create_tree() {
     populate_tree();
 }
 
-// Native TVM_GETITEMSTATE can also return selected/expanded bits despite its
-// mask argument. Explicitly isolate the requested bits before comparisons.
-void collect_checked(HTREEITEM parent, std::vector<std::filesystem::path>& output) {
-    // The root's checkbox represents "all drives", not a filesystem path.
-    const bool all = parent == TreeView_GetRoot(app.tree) && ((TreeView_GetItemState(app.tree, parent, TVIS_STATEIMAGEMASK) & TVIS_STATEIMAGEMASK) == INDEXTOSTATEIMAGEMASK(2));
-    for (HTREEITEM item = TreeView_GetChild(app.tree, parent); item;
-         item = TreeView_GetNextSibling(app.tree, item)) {
-        TVITEMW info{};
-        info.hItem = item;
-        info.mask = TVIF_PARAM;
-        if (!TreeView_GetItem(app.tree, &info)) continue;
-        auto* node = reinterpret_cast<TreeNode*>(info.lParam);
-        if (node && (all || (TreeView_GetItemState(app.tree, item, TVIS_STATEIMAGEMASK) & TVIS_STATEIMAGEMASK) == INDEXTOSTATEIMAGEMASK(2))) output.push_back(node->path);
-        else collect_checked(item, output);
-    }
-}
-
 void sync_page();
 void layout();
-
-TreeNode* tree_node(HTREEITEM item) {
-    TVITEMW info{};info.hItem=item;info.mask=TVIF_PARAM;
-    return item && TreeView_GetItem(app.tree,&info) ? reinterpret_cast<TreeNode*>(info.lParam) : nullptr;
-}
 
 template<class Visitor>
 void visit_tree(HTREEITEM item,const Visitor& visitor) {
@@ -385,16 +371,22 @@ void refresh_tree() {
     if(!tree_commands_enabled()) return;
     sync_page();
     const auto root=TreeView_GetRoot(app.tree);
-    const bool rootChecked=(TreeView_GetItemState(app.tree,root,TVIS_STATEIMAGEMASK)&TVIS_STATEIMAGEMASK)==INDEXTOSTATEIMAGEMASK(2);
+    const bool checkboxAction=app.treeCheckboxAction;
     const bool selectedRoot=TreeView_GetSelection(app.tree)==root;
     const bool hadFocus=GetFocus()==app.tree;
-    std::vector<std::filesystem::path> checkedPaths,expandedPaths;
+    std::vector<std::filesystem::path> expandedPaths;
     std::filesystem::path selected;
     if(auto* node=tree_node(TreeView_GetSelection(app.tree))) selected=node->path;
     visit_tree(root,[&](HTREEITEM item) {
         if(const auto* node=tree_node(item)) {
-            if((TreeView_GetItemState(app.tree,item,TVIS_STATEIMAGEMASK)&TVIS_STATEIMAGEMASK)==INDEXTOSTATEIMAGEMASK(2)) checkedPaths.push_back(node->path);
             if(TreeView_GetItemState(app.tree,item,TVIS_EXPANDED)&TVIS_EXPANDED) expandedPaths.push_back(node->path);
+        }
+    });
+    std::vector<std::pair<std::filesystem::path,bool>> rules;
+    visit_tree(root,[&](HTREEITEM item) {
+        if(const auto* node=tree_node(item)) {
+            const auto parent=TreeView_GetParent(app.tree,item);
+            if(node->include!=tree_included(parent)) rules.emplace_back(node->path,node->include);
         }
     });
     // Refresh items in the existing native control. Keeping its initialized
@@ -404,22 +396,27 @@ void refresh_tree() {
     std::sort(expandedPaths.begin(),expandedPaths.end(),[](const auto& a,const auto& b) {
         return std::distance(a.begin(),a.end())<std::distance(b.begin(),b.end());
     });
+    std::sort(rules.begin(),rules.end(),[](const auto& a,const auto& b) {
+        return std::distance(a.first.begin(),a.first.end())<std::distance(b.first.begin(),b.first.end());
+    });
+    for(const auto& [path,include]:rules) if(auto item=find_tree_path(path)) set_tree_checked(item,include);
     for(const auto& path:expandedPaths) if(auto item=find_tree_path(path)) TreeView_Expand(app.tree,item,TVE_EXPAND);
-    for(const auto& path:checkedPaths) if(auto item=find_tree_path(path)) TreeView_SetCheckState(app.tree,item,TRUE);
-    TreeView_SetCheckState(app.tree,TreeView_GetRoot(app.tree),rootChecked);
+    summarize_tree_branch(TreeView_GetRoot(app.tree));
     TreeView_SelectItem(app.tree,selectedRoot?TreeView_GetRoot(app.tree):selected.empty()?nullptr:find_tree_path(selected));
+    app.treeCheckboxAction=checkboxAction;
     layout();if(hadFocus) SetFocus(app.tree);
 }
 
 void tree_selection(int command) {
     if(!tree_commands_enabled()) return;
     const auto root=TreeView_GetRoot(app.tree);
-    visit_tree(root,[&](HTREEITEM item) {
-        const bool checked=(TreeView_GetItemState(app.tree,item,TVIS_STATEIMAGEMASK)&TVIS_STATEIMAGEMASK)==INDEXTOSTATEIMAGEMASK(2);
-        TreeView_SetCheckState(app.tree,item,command==IDM_TREE_SELECT_ALL || (command==IDM_TREE_SELECT_INVERT && !checked));
-    });
-    if(command==IDM_TREE_SELECT_INVERT) TreeView_SetCheckState(app.tree,root,FALSE);
+    if(command==IDM_TREE_SELECT_INVERT) {
+        app.treeRootIncluded=!app.treeRootIncluded;
+        visit_tree(root,[&](HTREEITEM item) {if(auto* node=tree_node(item)) node->include=!node->include;});
+        summarize_tree_branch(root);
+    } else set_tree_checked(root,command==IDM_TREE_SELECT_ALL);
     if(command==IDM_TREE_SELECT_NONE) TreeView_SelectItem(app.tree,nullptr);
+    app.treeCheckboxAction=true;
 }
 
 HMENU create_tree_menu() {
@@ -438,23 +435,7 @@ void show_tree_menu(POINT point) {
     TrackPopupMenu(menu,TPM_LEFTALIGN|TPM_RIGHTBUTTON,point.x,point.y,0,app.window,nullptr);DestroyMenu(menu);
 }
 
-std::vector<std::filesystem::path> selected_roots() {
-    std::vector<std::filesystem::path> roots;
-    const auto root = TreeView_GetRoot(app.tree);
-    if (root) collect_checked(root, roots);
-    if (!roots.empty()) return roots;
-
-    // A highlighted folder is also a selection in the classic UI. Resolve its
-    // stored UTF-16 path, never its displayed label or an ANSI conversion.
-    TVITEMW item{};
-    item.hItem = TreeView_GetSelection(app.tree);
-    item.mask = TVIF_PARAM;
-    if (item.hItem && TreeView_GetItem(app.tree, &item)) {
-        const auto* node = reinterpret_cast<const TreeNode*>(item.lParam);
-        if (node && !node->path.empty()) roots.push_back(node->path);
-    }
-    return roots;
-}
+std::vector<std::filesystem::path> selected_roots() { return selected_directories().roots; }
 
 void add_type_icon(int index, int x, int y) {
     HRSRC resource = FindResourceW(app.instance, MAKEINTRESOURCEW(IDR_TYPE_IMAGES + index), RT_RCDATA);
@@ -936,7 +917,9 @@ void display_progress(const dff::Progress& progress) {
 
 void begin_scan() {
     if (app.working || app.deleting) return;
-    auto roots = selected_roots();
+    auto selection=selected_directories();
+    auto roots=std::move(selection.roots);
+    app.options.excludedDirectories=std::move(selection.excluded);
     if (roots.empty()) {
         notify(L"Select at least one drive or folder in the left panel.",
                L"Выберите хотя бы один диск или папку в левой панели.", MB_ICONWARNING);
@@ -1397,6 +1380,7 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM w, LPARAM l) {
             return 0;
         }
         if (hdr->idFrom == IDC_TREE) {
+            if(hdr->code==TVN_SELCHANGEDW) app.treeCheckboxAction=false;
             if(hdr->code==NM_RCLICK) {POINT point{};GetCursorPos(&point);show_tree_menu(point);return TRUE;}
             if(hdr->code==TVN_KEYDOWN && reinterpret_cast<NMTVKEYDOWN*>(l)->wVKey==VK_F5) {PostMessageW(window,WM_COMMAND,IDM_TREE_REFRESH,0);return TRUE;}
             if (hdr->code == NM_CUSTOMDRAW) {

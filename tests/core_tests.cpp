@@ -63,6 +63,19 @@ void tests() {
         const auto r = find_duplicates({f.root, f.root / "nested", f.root / ".", f.root / "a.bin"}, options, cancel);
         require(r.examined == 6 && normalized(r) == expected, "Overlapping roots / worker bounds");
     }
+    {
+        Fixture subset;
+        for(const auto& name:{"own.bin","a/a.bin","b/hidden.bin","b/inner/again.bin","b-extra/visible.bin"}) subset.write(name,"same selected contents");
+        Options selected;selected.excludedDirectories={subset.root/"b"};
+        for(unsigned workers:{1U,128U}) {
+            selected.workers=workers;
+            const auto pruned=find_duplicates({subset.root},selected,cancel);
+            require(pruned.examined==3 && pruned.groups.size()==1,"Excluded subtree was scanned or similarly named sibling was excluded");
+            const auto nested=find_duplicates({subset.root,subset.root/"b"/"inner"},selected,cancel);
+            require(nested.examined==4 && nested.groups.size()==1,"Nested explicitly selected root was not re-included");
+            for(const auto& file:nested.groups.front().files) require(file.path!=subset.root/"b"/"hidden.bin","Excluded parent file leaked into a nested re-inclusion");
+        }
+    }
     options.minimumBytes = 1;
     require(find_duplicates({f.root}, options, cancel).examined == 4, "Minimum size filter");
     options.maximumBytes = 1;
