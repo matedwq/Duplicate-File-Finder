@@ -50,10 +50,13 @@ void toggle_tree_check(HTREEITEM item) {
     app.treeCheckboxAction=true;
 }
 LRESULT CALLBACK tree_input_proc(HWND window,UINT message,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR) {
-    if(message==WM_LBUTTONDOWN || message==WM_LBUTTONDBLCLK) {
+    if(message==WM_LBUTTONDOWN || message==WM_LBUTTONDBLCLK || message==WM_LBUTTONUP) {
         TVHITTESTINFO hit{};hit.pt={GET_X_LPARAM(l),GET_Y_LPARAM(l)};TreeView_HitTest(window,&hit);
-        if(hit.hItem && (hit.flags&TVHT_ONITEMSTATEICON)) {toggle_tree_check(hit.hItem);return 0;}
-        if(hit.flags&(TVHT_ONITEMLABEL|TVHT_ONITEMICON)) app.treeCheckboxAction=false;
+        if(hit.hItem && (hit.flags&TVHT_ONITEMSTATEICON)) {
+            if(message!=WM_LBUTTONUP) toggle_tree_check(hit.hItem);
+            return 0;
+        }
+        if(message!=WM_LBUTTONUP && (hit.flags&(TVHT_ONITEMLABEL|TVHT_ONITEMICON))) app.treeCheckboxAction=false;
     }
     if(message==WM_KEYDOWN && w==VK_SPACE) {toggle_tree_check(TreeView_GetSelection(window));return 0;}
     if((message==TVM_SETITEMW || message==TVM_SETITEMA) && !app.updatingTreeChecks) {
@@ -72,32 +75,9 @@ LRESULT CALLBACK tree_input_proc(HWND window,UINT message,WPARAM w,LPARAM l,UINT
     return DefSubclassProc(window,message,w,l);
 }
 void create_tree_checks() {
-    const int size=GetSystemMetrics(SM_CXSMICON);
-    HIMAGELIST images=ImageList_Create(size,size,ILC_COLOR32,4,0);
-    HDC screen=GetDC(app.tree),dc=CreateCompatibleDC(screen);
-    BITMAPINFO info{};info.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);
-    info.bmiHeader.biWidth=size;info.bmiHeader.biHeight=-size;
-    info.bmiHeader.biPlanes=1;info.bmiHeader.biBitCount=32;info.bmiHeader.biCompression=BI_RGB;
-    DWORD* pixels{};
-    HBITMAP bitmap=CreateDIBSection(screen,&info,DIB_RGB_COLORS,reinterpret_cast<void**>(&pixels),nullptr,0);
-    auto old=SelectObject(dc,bitmap);
-    const COLORREF mask=RGB(255,0,255);HBRUSH clear=CreateSolidBrush(mask);
-    for(unsigned state=0;state<4;++state) {
-        RECT rect{0,0,size,size};FillRect(dc,&rect,clear);
-        if(state) {
-            rect={1,1,size-1,size-1};
-            DrawFrameControl(dc,&rect,DFC_BUTTON,DFCS_BUTTONCHECK|(state==2?DFCS_CHECKED:0));
-            if(state==3) {rect={5,5,size-5,size-5};FillRect(dc,&rect,GetSysColorBrush(COLOR_WINDOWTEXT));}
-        }
-        GdiFlush();
-        // GDI does not set alpha. Supply premultiplied ARGB explicitly so
-        // state icons remain transparent under native and themed rendering.
-        for(int i=0;i<size*size;++i) pixels[i]=(pixels[i]&0x00ffffff)==0x00ff00ff?0:(pixels[i]|0xff000000);
-        ImageList_Add(images,bitmap,nullptr);
-    }
-    SelectObject(dc,old);DeleteObject(bitmap);DeleteObject(clear);DeleteDC(dc);ReleaseDC(app.tree,screen);
-    const auto previous=TreeView_SetImageList(app.tree,images,TVSIL_STATE);
-    if(previous) ImageList_Destroy(previous);
+    // Windows provides themed unchecked, checked and mixed images for this
+    // extended style. Do not combine it with TVS_CHECKBOXES (two states only).
+    TreeView_SetExtendedStyle(app.tree,TVS_EX_PARTIALCHECKBOXES,TVS_EX_PARTIALCHECKBOXES);
 }
 struct TreeSelectionPlan {
     std::vector<std::filesystem::path> roots,excluded;
