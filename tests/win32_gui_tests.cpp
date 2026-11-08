@@ -219,7 +219,9 @@ int main() {
         NMTVKEYDOWN key{};key.hdr.hwndFrom=app.tree;key.hdr.idFrom=IDC_TREE;key.hdr.code=TVN_KEYDOWN;key.wVKey=VK_F5;
         SendMessageW(window,WM_NOTIFY,IDC_TREE,reinterpret_cast<LPARAM>(&key));pump();
         realFolder=find_tree_path(root/L"tree");
-        require_gui(realFolder && TreeView_GetSelection(app.tree)==realFolder && TreeView_GetCheckState(app.tree,realFolder),"Refresh lost selection or checks");
+        require_gui(realFolder,"Refreshed folder missing");
+        require_gui(TreeView_GetSelection(app.tree)==realFolder,"Refresh lost highlighted folder");
+        require_gui(TreeView_GetCheckState(app.tree,realFolder),"Refresh lost checked folder");
         require_gui(TreeView_GetItemState(app.tree,realFolder,TVIS_EXPANDED)!=0,"Refresh collapsed expanded folder");
         require_gui(find_tree_path(root/L"tree"/L"new folder") && !find_tree_path(root/L"tree"/L"nested"),"Refresh did not update filesystem children");
         SendMessageW(window,WM_COMMAND,IDM_TREE_SELECT_NONE,0);

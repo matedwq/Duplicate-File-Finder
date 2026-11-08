@@ -397,6 +397,9 @@ void refresh_tree() {
         return std::distance(a.begin(),a.end())<std::distance(b.begin(),b.end());
     });
     for(const auto& path:expandedPaths) if(auto item=find_tree_path(path)) TreeView_Expand(app.tree,item,TVE_EXPAND);
+    // Native Windows may finish initializing checkbox states on the first
+    // paint. Complete that paint before reapplying the user's marks.
+    RedrawWindow(app.tree,nullptr,nullptr,RDW_INVALIDATE|RDW_ERASE|RDW_UPDATENOW);
     for(const auto& path:checkedPaths) if(auto item=find_tree_path(path)) TreeView_SetCheckState(app.tree,item,TRUE);
     TreeView_SetCheckState(app.tree,TreeView_GetRoot(app.tree),rootChecked);
     TreeView_SelectItem(app.tree,selectedRoot?TreeView_GetRoot(app.tree):selected.empty()?nullptr:find_tree_path(selected));
