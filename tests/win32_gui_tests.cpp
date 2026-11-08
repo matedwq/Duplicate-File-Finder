@@ -66,6 +66,10 @@ struct DialogAnswer {
         wchar_t klass[32]{}; GetClassNameW(dialog,klass,32);
         if (dialog==owner || std::wstring(klass)!=L"#32770") return;
         if(GetDlgItem(dialog,IDC_DELETE_BAR)) return;
+        if(GetDlgItem(dialog,IDC_ABOUT_INFO)) {
+            try { if(current->onComplete) current->onComplete(dialog); } catch(...) { current->unexpected=true; }
+            KillTimer(owner,timer);PostMessageW(dialog,WM_COMMAND,IDOK,0);return;
+        }
         const bool confirmation=GetDlgItem(dialog,IDC_DELETE_MESSAGE) && GetDlgItem(dialog,IDCANCEL);
         const bool complete=GetDlgItem(dialog,IDC_DELETE_MESSAGE) && !GetDlgItem(dialog,IDCANCEL);
         if(confirmation) {
@@ -141,6 +145,17 @@ struct Capture {
         require_gui(out.good(), "Screenshot write failed");
     }
 };
+void check_compact_dialog(HWND dialog,int oldWidth,int oldHeight) {
+    RECT old{0,0,oldWidth,oldHeight};MapDialogRect(dialog,&old);
+    AdjustWindowRectEx(&old,GetWindowLongW(dialog,GWL_STYLE),FALSE,GetWindowLongW(dialog,GWL_EXSTYLE));
+    RECT current{};GetWindowRect(dialog,&current);
+    const double ratio=static_cast<double>((current.right-current.left)*(current.bottom-current.top))/((old.right-old.left)*(old.bottom-old.top));
+    require_gui(ratio>=0.66 && ratio<=0.74,"Dialog area was not reduced by approximately 30 percent");
+}
+LRESULT CALLBACK count_text_updates(HWND window,UINT message,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR data) {
+    if(message==WM_SETTEXT) ++*reinterpret_cast<int*>(data);
+    return DefSubclassProc(window,message,w,l);
+}
 std::set<std::filesystem::path> checked_paths() {
     std::set<std::filesystem::path> paths;
     for (std::size_t i = 0; i < app.rows.size(); ++i) if (app.checked[i]) {
@@ -168,7 +183,9 @@ void check_label(const Capture& image, HTREEITEM item) {
 }
 }
 
-int main() {
+#include "deletion_benchmark.h"
+
+int main(int argc,char** argv) {
     SetUnhandledExceptionFilter(crash_report);
     std::cerr << std::unitbuf;
     const auto root = std::filesystem::temp_directory_path() / (L"dff_gui_"+std::to_wstring(GetCurrentProcessId()));
@@ -182,6 +199,10 @@ int main() {
         require_gui(window, "Production window creation failed");
         MoveWindow(window, 0, 0, 1250, 760, TRUE); ShowWindow(window, SW_SHOWNOACTIVATE); pump();
 
+        if(argc>1 && std::string(argv[1])=="--benchmark-deletion") {
+            benchmark_deletion_progress(root,window);
+        } else {
+        require_gui(TreeView_GetItemHeight(app.tree)>=22,"Tree directory spacing remains too tight");
         require_gui(app.options.workers==8,"Default: eight worker threads");
         require_gui(SendMessageW(GetDlgItem(window,IDC_ALL_TYPES),BM_GETCHECK,0,0)==BST_CHECKED,"Default: all file types");
         SendMessageW(window,WM_COMMAND,IDC_NEXT,0);
@@ -194,6 +215,21 @@ int main() {
         require_gui(SendMessageW(GetDlgItem(window,IDC_DELETE_PERMANENT),BM_GETCHECK,0,0)==BST_CHECKED,"Default: permanent deletion");
         require_gui(SendMessageW(GetDlgItem(window,IDC_DELETE_RECYCLE),BM_GETCHECK,0,0)==BST_UNCHECKED,"Recycle is not default");
         for(int i=0;i<3;++i) SendMessageW(window,WM_COMMAND,IDC_BACK,0);
+
+        std::cerr << "STAGE compact centered About dialog\n";
+        for(bool russian:{true,false}) {
+            app.russian=russian;bool seen=false;
+            DialogAnswer answer(window,IDOK);
+            answer.onComplete=[&](HWND dialog) {
+                seen=true;check_compact_dialog(dialog,295,135);
+                RECT parent{},bounds{};GetWindowRect(window,&parent);GetWindowRect(dialog,&bounds);
+                require_gui(std::abs((parent.left+parent.right)-(bounds.left+bounds.right))<=2 && std::abs((parent.top+parent.bottom)-(bounds.top+bounds.bottom))<=2,"About is not centered over its owner");
+                Capture(dialog).save(artifacts/(russian?L"about-ru.bmp":L"about-en.bmp"));
+            };
+            SendMessageW(window,WM_COMMAND,IDM_ABOUT,0);
+            require_gui(seen && !answer.unexpected,"Compact About dialog failed");
+        }
+        app.russian=true;
 
         std::cerr << "STAGE tree context commands and refresh\n";
         HMENU treeMenu=create_tree_menu();
@@ -351,9 +387,16 @@ int main() {
             answer.onProgress=[&](HWND dialog) {
                 wchar_t stop[32]{},path[2048]{};GetDlgItemTextW(dialog,IDC_DELETE_STOP,stop,32);GetDlgItemTextW(dialog,IDC_DELETE_PATH,path,2048);
                 require_gui(std::wstring(stop)==L"Стоп" && std::wstring(path).find(L"Проверка: ")==0,"Progress dialog was not initialized or localized");
+                check_compact_dialog(dialog,270,116);
+                auto* task=reinterpret_cast<DeletionTask*>(GetWindowLongPtrW(dialog,DWLP_USER));
+                int writes=0;HWND pathControl=GetDlgItem(dialog,IDC_DELETE_PATH);
+                SetWindowSubclass(pathControl,count_text_updates,1,reinterpret_cast<DWORD_PTR>(&writes));
+                for(int i=0;i<10;++i) update_delete_progress(dialog,*task);
+                RemoveWindowSubclass(pathControl,count_text_updates,1);
+                require_gui(writes==0,"Unchanged progress repaints its filename");
                 Capture(dialog).save(artifacts/L"deletion-progress.bmp");
             };
-            answer.onComplete=[&](HWND dialog) { Capture(dialog).save(artifacts/L"deletion-complete.bmp"); };
+            answer.onComplete=[&](HWND dialog) { check_compact_dialog(dialog,300,116);Capture(dialog).save(artifacts/L"deletion-complete.bmp"); };
             delete_selected();
             require_gui(answer.progressSeen && answer.completionSeen,"Deletion progress and completion dialogs missing");
             require_gui(answer.question.find(L"98")!=std::wstring::npos && answer.question.find(L"безвозвратно")!=std::wstring::npos,"Incorrect permanent confirmation");
@@ -442,6 +485,7 @@ int main() {
 
         std::cerr << "STAGE captures cleanup\n";
         std::cout << "Native GUI regressions passed: expansion, lower-drive pixels, scrolling, 96-file group, band boundaries, sorting and selected identities\n";
+        }
     } catch(const std::exception& error) { std::cerr<<error.what()<<'\n'; result=1; }
     std::cerr << "STAGE destroy window\n";
     if(window) DestroyWindow(window);

@@ -1,6 +1,8 @@
 // Included inside the application namespace, after the classic drawing helpers.
 constexpr UINT WM_DELETE_START = WM_APP + 20;
 constexpr UINT WM_DELETE_DONE = WM_APP + 21;
+constexpr UINT deletionRefreshMs = 500;
+constexpr std::size_t deletionPublishBatch = 64;
 
 struct DeletionTask {
     struct Item { const dff::File* file{}; const dff::File* keeper{}; };
@@ -8,8 +10,10 @@ struct DeletionTask {
     std::vector<const dff::File*> validate;
     std::atomic_bool cancel{false}, done{false}, validating{true};
     std::atomic_size_t completed{0}, validated{0}, removed{0}, failed{0};
-    std::mutex mutex;
-    std::wstring path;
+    // GUI-only cache; the worker publishes numeric snapshots, never filenames.
+    std::size_t shownCount=static_cast<std::size_t>(-1);
+    bool shownChecking=false;
+    int shownPosition=-1;
     std::thread worker;
     HWND dialog{};
     bool recycle=false, stopped=false, validationFailed=false, startFailed=false;
@@ -66,18 +70,18 @@ INT_PTR CALLBACK delete_message_proc(HWND dialog,UINT message,WPARAM w,LPARAM l)
 
 void run_deletion(DeletionTask& task) noexcept {
     const auto initialized=CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);
+    std::size_t validated=0,completed=0,removedCount=0,failedCount=0;
     try {
         for(const auto* file:task.validate) {
-            if(task.cancel.load()) { task.stopped=true;break; }
-            { std::lock_guard lock(task.mutex);task.path=file->path.native(); }
+            if(task.cancel.load(std::memory_order_relaxed)) { task.stopped=true;break; }
             if(!dff::unchanged(*file)) { task.validationFailed=true;break; }
-            ++task.validated;
+            if(++validated % deletionPublishBatch == 0) task.validated.store(validated,std::memory_order_relaxed);
         }
+        task.validated.store(validated,std::memory_order_relaxed);
         if(!task.stopped && !task.validationFailed) {
             task.validating=false;
             for(const auto& item:task.items) {
-                if(task.cancel.load()) { task.stopped=true;break; }
-                { std::lock_guard lock(task.mutex);task.path=item.file->path.native(); }
+                if(task.cancel.load(std::memory_order_relaxed)) { task.stopped=true;break; }
                 bool removed=false;
                 if(dff::unchanged(*item.file) && dff::unchanged(*item.keeper)) {
                     if(task.recycle && SUCCEEDED(initialized)) {
@@ -87,24 +91,41 @@ void run_deletion(DeletionTask& task) noexcept {
                         removed=SHFileOperationW(&operation)==0 && !operation.fAnyOperationsAborted;
                     } else if(!task.recycle) removed=DeleteFileW(item.file->path.c_str())!=FALSE;
                 }
-                if(removed) ++task.removed;else ++task.failed;
-                ++task.completed;
+                if(removed) ++removedCount;else ++failedCount;
+                if(++completed % deletionPublishBatch == 0) task.completed.store(completed,std::memory_order_relaxed);
             }
         }
     } catch(...) { task.startFailed=true; }
+    task.validated.store(validated,std::memory_order_relaxed);
+    task.completed.store(completed,std::memory_order_relaxed);
+    task.removed.store(removedCount,std::memory_order_relaxed);
+    task.failed.store(failedCount,std::memory_order_relaxed);
     if(SUCCEEDED(initialized)) CoUninitialize();
     task.done=true;
-    PostMessageW(task.dialog,WM_DELETE_DONE,0,0);
+    if(task.dialog) PostMessageW(task.dialog,WM_DELETE_DONE,0,0);
 }
 
 void update_delete_progress(HWND dialog,DeletionTask& task) {
-    std::wstring path;{ std::lock_guard lock(task.mutex);path=task.path; }
     const bool checking=task.validating.load();
-    if(checking) path=tr(L"Checking: ",L"Проверка: ")+path;
-    SetDlgItemTextW(dialog,IDC_DELETE_PATH,path.c_str());
     const auto total=checking?task.validate.size():task.items.size();
-    const auto done=checking?task.validated.load():task.completed.load();
-    SendDlgItemMessageW(dialog,IDC_DELETE_BAR,PBM_SETPOS,total?std::min<std::size_t>(1000,done*1000/total):0,0);
+    const auto count=checking?task.validated.load(std::memory_order_relaxed):task.completed.load(std::memory_order_relaxed);
+    if(count==task.shownCount && checking==task.shownChecking) return;
+    task.shownCount=count;task.shownChecking=checking;
+    // Arrays and file records remain immutable until the worker has joined.
+    // Show one sampled name per timer tick, not one copied string per file.
+    std::wstring path;
+    if(total) {
+        const auto index=std::min(count,total-1);
+        const auto* file=checking?task.validate[index]:task.items[index].file;
+        if(checking) path=tr(L"Checking: ",L"Проверка: ");
+        path+=file->path.native();
+    }
+    SetDlgItemTextW(dialog,IDC_DELETE_PATH,path.c_str());
+    const int position=total?static_cast<int>(std::min<std::size_t>(1000,count*1000/total)):0;
+    if(position!=task.shownPosition) {
+        SendDlgItemMessageW(dialog,IDC_DELETE_BAR,PBM_SETPOS,position,0);
+        task.shownPosition=position;
+    }
 }
 
 INT_PTR CALLBACK delete_progress_proc(HWND dialog,UINT message,WPARAM w,LPARAM l) {
@@ -113,9 +134,8 @@ INT_PTR CALLBACK delete_progress_proc(HWND dialog,UINT message,WPARAM w,LPARAM l
         task=reinterpret_cast<DeletionTask*>(l);task->dialog=dialog;SetWindowLongPtrW(dialog,DWLP_USER,l);
         center_dialog(dialog);SetDlgItemTextW(dialog,IDC_DELETE_STOP,tr(L"Stop",L"Стоп"));
         SendDlgItemMessageW(dialog,IDC_DELETE_BAR,PBM_SETRANGE32,0,1000);
-        if(!task->validate.empty()) task->path=task->validate.front()->path.native();
         update_delete_progress(dialog,*task);
-        SetTimer(dialog,1,50,nullptr);PostMessageW(dialog,WM_DELETE_START,0,0);return TRUE;
+        SetTimer(dialog,1,deletionRefreshMs,nullptr);PostMessageW(dialog,WM_DELETE_START,0,0);return TRUE;
     }
     if(message==WM_DELETE_START && task) {
         UpdateWindow(dialog);
@@ -124,11 +144,10 @@ INT_PTR CALLBACK delete_progress_proc(HWND dialog,UINT message,WPARAM w,LPARAM l
         return TRUE;
     }
     if((message==WM_DELETE_DONE || message==WM_TIMER) && task) {
-        update_delete_progress(dialog,*task);
         if(task->done.load()) {
             if(task->worker.joinable()) task->worker.join();
             KillTimer(dialog,1);EndDialog(dialog,IDOK);
-        }
+        } else update_delete_progress(dialog,*task);
         return TRUE;
     }
     if((message==WM_COMMAND && (LOWORD(w)==IDC_DELETE_STOP || LOWORD(w)==IDCANCEL)) || message==WM_CLOSE) {

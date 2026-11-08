@@ -17,11 +17,17 @@ jobs:
         run: cmake --build build --config Release --parallel
       - name: Test engine and native Windows GUI
         run: ctest --test-dir build -C Release --output-on-failure
+      - name: Show deletion progress measurements
+        if: always()
+        run: |
+          if (Test-Path build/gui-test-artifacts/deletion-progress-benchmark.csv) {
+            Get-Content build/gui-test-artifacts/deletion-progress-benchmark.csv
+          }
       - name: Upload EXE only
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: Dublicate-File-Finder-0.4.0-x64
+          name: Dublicate-File-Finder-0.4.1-x64
           path: build/Release/Dublicate File Finder.exe
           if-no-files-found: error
           retention-days: 30
@@ -30,6 +36,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: Native-Windows-GUI-regression-captures
-          path: build/gui-test-artifacts/*.bmp
+          path: build/gui-test-artifacts/*
           if-no-files-found: ignore
           retention-days: 7

@@ -15,7 +15,6 @@
 #include <cwchar>
 #include <filesystem>
 #include <memory>
-#include <mutex>
 #include <map>
 #include <numeric>
 #include <sstream>
@@ -307,6 +306,11 @@ void create_tree() {
     // Enable native checkboxes after control creation, before adding items.
     SetWindowLongPtrW(app.tree,GWL_STYLE,GetWindowLongPtrW(app.tree,GWL_STYLE)|TVS_CHECKBOXES);
     SendMessageW(app.tree, WM_SETFONT, reinterpret_cast<WPARAM>(app.font), TRUE);
+    // Match the reference tree's looser vertical spacing (22 px at 96 DPI).
+    HDC treeDC=GetDC(app.tree);
+    const int rowHeight=MulDiv(22,GetDeviceCaps(treeDC,LOGPIXELSY),96);
+    ReleaseDC(app.tree,treeDC);
+    TreeView_SetItemHeight(app.tree,rowHeight);
     TreeView_SetBkColor(app.tree, treeBackground);
     TreeView_SetTextColor(app.tree, RGB(37, 45, 54));
     SHFILEINFOW sysListInfo{};
@@ -1153,6 +1157,7 @@ INT_PTR CALLBACK settings_proc(HWND dialog, UINT message, WPARAM w, LPARAM) {
 
 INT_PTR CALLBACK about_proc(HWND dialog, UINT message, WPARAM w, LPARAM) {
     if (message == WM_INITDIALOG) {
+        center_dialog(dialog);
         SetWindowTextW(dialog, tr(L"About", L"О программе"));
         SetDlgItemTextW(dialog, IDC_ABOUT_DESCRIPTION,
             tr(L"Independent duplicate file finder for Windows x64",
