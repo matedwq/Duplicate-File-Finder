@@ -393,15 +393,40 @@ int main(int argc,char** argv) {
             Capture partial(app.tree);partial.save(artifacts/L"tree-partial-selection.bmp");
             for(int i=0;i<partial.width*partial.height;++i)
                 require_gui((partial.pixels[i]&0x00ffffff)!=0x00ff00ff,"Tree checkbox transparency leaked its mask color");
-            RECT row{};TreeView_GetItemRect(app.tree,hierarchyNode,&row,FALSE);
-            bool readable=false;
+            RECT row{};
+            require_gui(TreeView_GetItemRect(app.tree,hierarchyNode,&row,FALSE),
+                        "Partial checkbox row is missing");
+            const int centerY=(row.top+row.bottom)/2;
+            int left=partial.width, right=0;
             for(int x=0;x<partial.width;++x) {
-                TVHITTESTINFO hit{};hit.pt={x,(row.top+row.bottom)/2};TreeView_HitTest(app.tree,&hit);
+                TVHITTESTINFO hit{};
+                hit.pt={x,centerY};
+                TreeView_HitTest(app.tree,&hit);
                 if(hit.hItem==hierarchyNode && (hit.flags&TVHT_ONITEMSTATEICON)) {
-                    for(int y=row.top;y<row.bottom;++y) if(partial.pixel(x,y)==RGB(255,255,255)) readable=true;
+                    left=std::min(left,x);
+                    right=x+1;
                 }
             }
-            require_gui(readable,"Partial checkbox lost its white frame and became a solid bitmap");
+            int iconWidth{},iconHeight{};
+            require_gui(ImageList_GetIconSize(TreeView_GetImageList(app.tree,TVSIL_STATE),
+                                              &iconWidth,&iconHeight) && right-left>4 && iconHeight>4,
+                        "Partial checkbox icon is missing");
+            // Classic Windows uses a dark square on white. Windows 11 can
+            // use a light dash on blue. Measure contrast inside the icon,
+            // excluding the outer border so a solid fill still fails.
+            const int inset=2;
+            const int top=std::max(0,centerY-iconHeight/2+inset);
+            const int bottom=std::min(partial.height,centerY+(iconHeight+1)/2-inset);
+            int darkest=255,lightest=0;
+            for(int y=top;y<bottom;++y) {
+                for(int x=left+inset;x<right-inset;++x) {
+                    const COLORREF color=partial.pixel(x,y);
+                    const int brightness=(GetRValue(color)*2+GetGValue(color)*7+GetBValue(color))/10;
+                    darkest=std::min(darkest,brightness);
+                    lightest=std::max(lightest,brightness);
+                }
+            }
+            require_gui(lightest-darkest>=48,"Partial checkbox mark has insufficient contrast");
         }
         refresh_tree();pump();
         hierarchyNode=find_tree_path(hierarchyPath);excluded=find_tree_path(hierarchyPath/L"b-excluded");inner=find_tree_path(hierarchyPath/L"b-excluded"/L"inner");
