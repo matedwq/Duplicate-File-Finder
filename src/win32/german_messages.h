@@ -81,7 +81,7 @@ inline constexpr std::pair<std::wstring_view,std::wstring_view> germanMessages[]
     {L"Ignore files larger than",L"Dateien ignorieren, die größer sind als"},
     {L"Ignore files smaller than",L"Dateien ignorieren, die kleiner sind als"},
     {L"Images",L"Bilder"},
-    {L"Independent duplicate file finder for Windows x64",L"Eigenständige Suche nach Dateiduplikaten für Windows x64"},
+    {L"Independent duplicate file finder for Windows",L"Eigenständige Suche nach Dateiduplikaten für Windows"},
     {L"Invert Selection",L"Auswahl umkehren"},
     {L"KB",L"KB"},
     {L"Language:",L"Sprache:"},

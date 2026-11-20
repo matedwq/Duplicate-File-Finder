@@ -1,8 +1,8 @@
 # Dublicate File Finder
 
-A standalone duplicate file finder for **Windows x64**, built with C++20 and Win32.
+A standalone duplicate file finder for **Windows x64 and Windows ARM64**, built with C++20 and Win32.
 
-**Current version: 0.4.12.** Download the portable executable from the [latest release](https://github.com/matedwq/Duplicate-File-Finder/releases/latest). Open the EXE directly. The C++ runtime is linked statically, and the program uses Windows system libraries. Settings are stored in `%LOCALAPPDATA%\Dublicate File Finder\settings.ini`.
+**Current version: 0.4.12.** Download the portable executable from the [latest release](https://github.com/matedwq/Duplicate-File-Finder/releases/latest). Choose the x64 EXE for Intel or AMD PCs, or the ARM64 EXE for Windows on ARM. Both builds are native 64-bit applications and run directly. The C++ runtime is linked statically, and the program uses Windows system libraries. Settings are stored in `%LOCALAPPDATA%\Dublicate File Finder\settings.ini`.
 
 ## Features
 
@@ -41,9 +41,9 @@ A standalone duplicate file finder for **Windows x64**, built with C++20 and Win
 
 [Full changelog](CHANGELOG.md)
 
-## Build with Visual Studio 2022
+## Build on Windows
 
-Install **Desktop development with C++**, the Windows SDK, and CMake 3.20 or later.
+Install **Desktop development with C++**, the Windows SDK, and CMake 3.20 or later. For ARM64, also install the Visual Studio C++ ARM64 build tools. Use a CMake version that supports your Visual Studio release.
 
 ```powershell
 cmake -S . -B build -A x64
@@ -51,7 +51,15 @@ cmake --build build --config Release --parallel
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-The executable is `build\Release\Dublicate File Finder.exe`. The Windows build requires x64. GitHub Actions builds with MSVC, runs the tests, and uploads the executable on success.
+For Windows ARM64, use a separate build directory:
+
+```powershell
+cmake -S . -B build-arm64 -A ARM64
+cmake --build build-arm64 --config Release --parallel
+ctest --test-dir build-arm64 -C Release --output-on-failure
+```
+
+Run ARM64 tests on Windows on ARM. Each build outputs `Dublicate File Finder.exe` in the corresponding `Release` folder. GitHub Actions builds and tests each architecture on a matching Windows runner.
 
 To test the engine on Linux:
 

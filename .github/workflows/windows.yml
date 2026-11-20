@@ -1,0 +1,72 @@
+name: Windows Builds
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Windows ${{ matrix.platform }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: x64
+            runner: windows-2022
+            machine: '0x8664'
+          - platform: ARM64
+            runner: windows-11-arm
+            machine: '0xaa64'
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure Release
+        run: cmake -S . -B build -A ${{ matrix.platform }}
+      - name: Build application and tests
+        run: cmake --build build --config Release --parallel
+      - name: Verify native machine types
+        env:
+          EXPECTED_ARCH: ${{ matrix.platform }}
+          EXPECTED_MACHINE: ${{ matrix.machine }}
+        run: |
+          $hostArchitecture = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture
+          if ($hostArchitecture.ToString() -ine $env:EXPECTED_ARCH) {
+            throw "Expected a native $env:EXPECTED_ARCH host, got $hostArchitecture"
+          }
+          foreach ($name in 'Dublicate File Finder.exe', 'dff_core_tests.exe', 'dff_gui_tests.exe') {
+            $path = Join-Path build/Release $name
+            $bytes = [System.IO.File]::ReadAllBytes((Resolve-Path $path).Path)
+            $peOffset = [BitConverter]::ToInt32($bytes, 0x3c)
+            $machine = [BitConverter]::ToUInt16($bytes, $peOffset + 4)
+            $optionalMagic = [BitConverter]::ToUInt16($bytes, $peOffset + 24)
+            if ($machine -ne [int]$env:EXPECTED_MACHINE -or $optionalMagic -ne 0x20b) {
+              throw ("{0} is not a native {1} PE32+ executable (machine 0x{2:X4})" -f $name, $env:EXPECTED_ARCH, $machine)
+            }
+            Write-Host ("{0}: PE32+ machine 0x{1:X4} on {2}" -f $name, $machine, $hostArchitecture)
+          }
+      - name: Test engine and native Windows GUI
+        run: ctest --test-dir build -C Release --output-on-failure
+      - name: Show deletion progress measurements
+        if: always()
+        run: |
+          if (Test-Path build/gui-test-artifacts/deletion-progress-benchmark.csv) {
+            Get-Content build/gui-test-artifacts/deletion-progress-benchmark.csv
+          }
+      - name: Upload EXE only
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Dublicate-File-Finder-0.4.12-${{ matrix.platform }}
+          path: build/Release/Dublicate File Finder.exe
+          if-no-files-found: error
+          retention-days: 30
+      - name: Upload native GUI regression captures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Native-Windows-GUI-regression-captures-${{ matrix.platform }}
+          path: build/gui-test-artifacts/*
+          if-no-files-found: ignore
+          retention-days: 7

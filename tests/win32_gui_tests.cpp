@@ -36,11 +36,22 @@ LONG WINAPI crash_report(EXCEPTION_POINTERS* exception) {
     std::fprintf(stderr, "Native exception %08lx at %p\n", exception->ExceptionRecord->ExceptionCode, exception->ExceptionRecord->ExceptionAddress);
     CONTEXT context = *exception->ContextRecord;
     STACKFRAME64 frame{};
-    frame.AddrPC.Offset = context.Rip; frame.AddrPC.Mode = AddrModeFlat;
-    frame.AddrStack.Offset = context.Rsp; frame.AddrStack.Mode = AddrModeFlat;
-    frame.AddrFrame.Offset = context.Rbp; frame.AddrFrame.Mode = AddrModeFlat;
+#ifdef DFF_ARM64
+    constexpr DWORD machine = IMAGE_FILE_MACHINE_ARM64;
+    frame.AddrPC.Offset = context.Pc;
+    frame.AddrStack.Offset = context.Sp;
+    frame.AddrFrame.Offset = context.Fp;
+#else
+    constexpr DWORD machine = IMAGE_FILE_MACHINE_AMD64;
+    frame.AddrPC.Offset = context.Rip;
+    frame.AddrStack.Offset = context.Rsp;
+    frame.AddrFrame.Offset = context.Rbp;
+#endif
+    frame.AddrPC.Mode = AddrModeFlat;
+    frame.AddrStack.Mode = AddrModeFlat;
+    frame.AddrFrame.Mode = AddrModeFlat;
     for (int i=0; i<24; ++i) {
-        if (!StackWalk64(IMAGE_FILE_MACHINE_AMD64, process, GetCurrentThread(), &frame, &context, nullptr, SymFunctionTableAccess64, SymGetModuleBase64, nullptr)) break;
+        if (!StackWalk64(machine, process, GetCurrentThread(), &frame, &context, nullptr, SymFunctionTableAccess64, SymGetModuleBase64, nullptr)) break;
         alignas(SYMBOL_INFO) char storage[sizeof(SYMBOL_INFO)+512]{};
         auto symbol = reinterpret_cast<SYMBOL_INFO*>(storage); symbol->SizeOfStruct = sizeof(SYMBOL_INFO); symbol->MaxNameLen = 511;
         DWORD64 offset{}; IMAGEHLP_LINE64 line{}; line.SizeOfStruct = sizeof(line); DWORD displacement{};

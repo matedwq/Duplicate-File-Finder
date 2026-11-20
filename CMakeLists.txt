@@ -14,15 +14,33 @@ if(MSVC)
 endif()
 
 if(WIN32)
-  if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
-    message(FATAL_ERROR "Dublicate File Finder requires an x64 build.")
+  include(CheckCXXSourceCompiles)
+  check_cxx_source_compiles("
+    #if !(defined(_M_ARM64) || defined(__aarch64__)) || defined(_M_ARM64EC)
+    #error Not native ARM64
+    #endif
+    int main() { static_assert(sizeof(void*) == 8); }
+  " DFF_ARM64)
+  if(DFF_ARM64)
+    set(dff_arch_definition DFF_ARM64)
+  else()
+    check_cxx_source_compiles("
+      #if !(defined(_M_X64) || defined(__x86_64__)) || defined(_M_ARM64EC)
+      #error Not native x64
+      #endif
+      int main() { static_assert(sizeof(void*) == 8); }
+    " DFF_X64)
+    if(NOT DFF_X64)
+      message(FATAL_ERROR "Dublicate File Finder requires a native x64 or ARM64 build.")
+    endif()
+    set(dff_arch_definition DFF_X64)
   endif()
   add_executable(DublicateFileFinder WIN32
     src/win32/main.cpp
     src/win32/app.rc
   )
   set_target_properties(DublicateFileFinder PROPERTIES OUTPUT_NAME "Dublicate File Finder")
-  target_compile_definitions(DublicateFileFinder PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+  target_compile_definitions(DublicateFileFinder PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX ${dff_arch_definition})
   target_link_libraries(DublicateFileFinder PRIVATE dff_core comctl32 shell32 shlwapi ole32 uuid comdlg32 gdiplus msimg32 gdi32)
   target_compile_options(DublicateFileFinder PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/W4> $<$<CXX_COMPILER_ID:MSVC>:/EHsc> $<$<CXX_COMPILER_ID:MSVC>:/utf-8>)
   if(MINGW)
@@ -45,7 +63,7 @@ if(BUILD_TESTING)
   if(WIN32)
     add_executable(dff_gui_tests tests/win32_gui_tests.cpp src/win32/app.rc)
     target_include_directories(dff_gui_tests PRIVATE src/win32)
-    target_compile_definitions(dff_gui_tests PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+    target_compile_definitions(dff_gui_tests PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX ${dff_arch_definition})
     target_compile_options(dff_gui_tests PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/utf-8> $<$<CXX_COMPILER_ID:MSVC>:/Zi>)
     target_link_libraries(dff_gui_tests PRIVATE dff_core comctl32 shell32 shlwapi ole32 uuid comdlg32 gdiplus msimg32 gdi32 dbghelp)
     if(MSVC)

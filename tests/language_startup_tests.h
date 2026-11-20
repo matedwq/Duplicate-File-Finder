@@ -69,7 +69,20 @@ void test_language_startup(const std::filesystem::path& root,HWND window,const s
     }
     {
         DialogAnswer answer(window,IDOK);bool seen=false;
-        answer.onComplete=[&](HWND dialog) {seen=true;require_gui(native_text(dialog)==L"Über das Programm" && native_text(GetDlgItem(dialog,IDC_ABOUT_AUTHOR))==L"Autor: matedwq + codex","German About title or author is incorrect");Capture(dialog).save(artifacts/L"about-de.bmp");};
+        answer.onComplete=[&](HWND dialog) {
+            seen=true;
+            require_gui(native_text(dialog)==L"Über das Programm" && native_text(GetDlgItem(dialog,IDC_ABOUT_AUTHOR))==L"Autor: matedwq + codex","German About title or author is incorrect");
+#ifdef DFF_ARM64
+            constexpr auto architecture = L" ARM64";
+#else
+            constexpr auto architecture = L" x64";
+#endif
+            require_gui(native_text(GetDlgItem(dialog,IDC_ABOUT_INFO)).ends_with(architecture) &&
+                        native_text(GetDlgItem(dialog,IDC_ABOUT_DESCRIPTION)) ==
+                            std::wstring(L"Eigenständige Suche nach Dateiduplikaten für Windows")+architecture,
+                        "About build architecture or German description is incorrect");
+            Capture(dialog).save(artifacts/L"about-de.bmp");
+        };
         SendMessageW(window,WM_COMMAND,IDM_ABOUT,0);require_gui(seen && !answer.unexpected,"German About dialog failed");
     }
     require_gui(format_count(6402)==L"6.402" && format_size(421506580)==L"401,98 MB","German number formatting is inconsistent");

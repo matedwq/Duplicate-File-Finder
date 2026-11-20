@@ -6,6 +6,8 @@ Current version: **0.4.12**. Entries are listed newest first. Early entries were
 
 ## 0.4.12
 
+- Added a native Windows ARM64 executable alongside the existing x64 download. Both are 64-bit builds. About and the executable properties identify the architecture.
+
 - Removed the extra top edge from the gray divider band. At 96 DPI, the thin rule sits 5 px below the caption, and the 13 px band begins 9 px below the rule and ends with a bottom edge.
 - The first-paint regression test checks for the two lines and verifies that the appearance is stable after repainting.
 

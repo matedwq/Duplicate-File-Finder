@@ -1294,9 +1294,15 @@ INT_PTR CALLBACK about_proc(HWND dialog, UINT message, WPARAM w, LPARAM) {
         apply_dialog_font(dialog);center_dialog(dialog);
         SetWindowTextW(dialog, tr(L"About", L"О программе"));
         SetDlgItemTextW(dialog, IDC_ABOUT_AUTHOR, tr(L"Author: matedwq + codex", L"Автор: matedwq + codex"));
-        SetDlgItemTextW(dialog, IDC_ABOUT_DESCRIPTION,
-            tr(L"Independent duplicate file finder for Windows x64",
-               L"Независимая программа поиска дубликатов для Windows x64"));
+#ifdef DFF_ARM64
+        constexpr auto architecture = L" ARM64";
+#else
+        constexpr auto architecture = L" x64";
+#endif
+        std::wstring description = tr(L"Independent duplicate file finder for Windows",
+                                     L"Независимая программа поиска дубликатов для Windows");
+        description += architecture;
+        SetDlgItemTextW(dialog, IDC_ABOUT_DESCRIPTION, description.c_str());
         return TRUE;
     }
     if (message == WM_COMMAND && (LOWORD(w) == IDOK || LOWORD(w) == IDCANCEL)) {

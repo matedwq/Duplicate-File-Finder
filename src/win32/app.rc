@@ -2,6 +2,14 @@
 #include <commctrl.h>
 #include "resource.h"
 
+#ifdef DFF_ARM64
+#define DFF_ABOUT_VERSION "Dublicate File Finder 0.4.12 ARM64"
+#define DFF_FILE_DESCRIPTION "Dublicate File Finder ARM64\0"
+#else
+#define DFF_ABOUT_VERSION "Dublicate File Finder 0.4.12 x64"
+#define DFF_FILE_DESCRIPTION "Dublicate File Finder x64\0"
+#endif
+
 IDI_MAIN ICON "app.ico"
 6100 RCDATA "assets/images.png"
 6101 RCDATA "assets/audio.png"
@@ -40,9 +48,9 @@ CAPTION "About"
 FONT 9, "Tahoma"
 BEGIN
     ICON IDI_MAIN, -1, 14, 20, 29, 29
-    LTEXT "Dublicate File Finder 0.4.12 x64", IDC_ABOUT_INFO, 54, 16, 181, 13
+    LTEXT DFF_ABOUT_VERSION, IDC_ABOUT_INFO, 54, 16, 181, 13
     LTEXT "Author: matedwq + codex", IDC_ABOUT_AUTHOR, 54, 31, 181, 13
-    LTEXT "Independent duplicate file finder for Windows x64", IDC_ABOUT_DESCRIPTION, 54, 49, 181, 32
+    LTEXT "", IDC_ABOUT_DESCRIPTION, 54, 49, 181, 32
     DEFPUSHBUTTON "OK", IDOK, 180, 86, 55, 18
 END
 
@@ -90,7 +98,7 @@ BEGIN
     BLOCK "040904b0"
     BEGIN
       VALUE "CompanyName", "Independent project\0"
-      VALUE "FileDescription", "Dublicate File Finder x64\0"
+      VALUE "FileDescription", DFF_FILE_DESCRIPTION
       VALUE "FileVersion", "0.4.12.0\0"
       VALUE "ProductName", "Dublicate File Finder\0"
       VALUE "ProductVersion", "0.4.12\0"
