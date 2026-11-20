@@ -1,65 +1,49 @@
 # Dublicate File Finder
 
-Самостоятельная программа поиска дубликатов для **Windows x64**, C++20 / Win32.
+A standalone duplicate file finder for **Windows x64**, built with C++20 and Win32.
 
-**Версия 0.4.12 — рабочая предварительная сборка. Полное совпадение интерфейса пока не достигнуто.**
-Это собственный движок, написанный заново; DLL старой программы ему не нужны.
+**Current version: 0.4.12.** Download the portable executable from the [latest release](https://github.com/matedwq/Duplicate-File-Finder/releases/latest). Open the EXE directly. The C++ runtime is linked statically, and the program uses Windows system libraries. Settings are stored in `%LOCALAPPDATA%\Dublicate File Finder\settings.ini`.
 
-## История версий
+## Features
 
-| Версия | Основные изменения |
+- Configurable **1–128 worker threads**, with 8 by default. Workers share the directory queue, read file samples, compute full hashes, and verify matches byte for byte. Multiple workers can check one large group. The interface runs separately, and sorting and merging results are sequential.
+- Filters for size, file type, name, and date. A match requires byte-for-byte verification.
+- Overlapping search roots are enumerated once. Results show each eligible hard-link path, while reading and hashing are shared and size estimates count physical copies. A file with multiple hard links needs an independent copy to form a duplicate group. The scan skips symbolic links and Windows reparse points, including junctions.
+- File identity, size, and timestamps are checked between stages. Files that change are excluded.
+- English, Russian, and German interfaces. English is used on first launch. Language, worker count, and hidden-folder visibility are saved in **Settings → Program Settings**.
+- A drive tree and search wizard. The window starts maximized and hidden folders are hidden in the tree by default.
+- Select duplicates by group and open files, folders, or properties. Send selected copies to the Recycle Bin or delete them permanently after confirmation. The program requires at least one copy to remain in each group and rechecks file state before removal. Run a new scan after a deletion attempt to refresh results.
+- Three search stages with counts and active elapsed time. Pause, resume, and cancel are supported. Read failures and worker errors are reported.
+
+## Version history
+
+| Version | Highlights |
 | --- | --- |
-| [0.4.12](CHANGELOG.md#0412) | Убран лишний верхний контур серой полосы: разделитель соответствует оригиналу и одинаково выглядит при запуске и после обновления. |
-| [0.4.11](CHANGELOG.md#0411) | Немецкий язык, английский при первом запуске; подпись и контуры разделителя уточнены; автор в «О программе». |
-| [0.4.10](CHANGELOG.md#0410) | Отмена подготовки сохраняет список; завершение поиска/удаления обновляет правую панель без перестройки дерева и меню; запуск развёрнутым и настройка показа скрытых папок. |
-| [0.4.9](CHANGELOG.md#049) | Классическая плашка с жирными числом/размером; три этапа поиска, общая полоса, счётчики, время и настоящие пауза/возобновление/остановка. |
-| [0.4.8](CHANGELOG.md#048) | Исправлены пропуски группы при изменении/блокировке опорного файла и повторные находки скрытых жёстких ссылок; циклы PNG/JPG проверяются на 1/8/128 потоках. |
-| [0.4.7](CHANGELOG.md#047) | Убрано мигание при «Искать снова»: один переход к условиям поиска без перестройки меню и дерева; директории обновляются по F5. |
-| [0.4.6](CHANGELOG.md#046) | Убрано пересоздание списка и меню при сортировке: сохраняются столбцы, прокрутка, выделенный файл и галочки. |
-| [0.4.5](CHANGELOG.md#045) | Ширина столбцов сохраняется при сортировке, изменении окна и повторном поиске; после перезапуска возвращаются стандартные размеры. |
-| [0.4.4](CHANGELOG.md#044) | Связанные галочки папок, квадрат частичного выбора, исключение снятых подпапок из поиска и сохранение выбора по F5. |
-| [0.4.3](CHANGELOG.md#043) | Segoe UI для интерфейса; окно настроек уменьшено на 30% по площади и открывается по центру программы. |
-| [0.4.2](CHANGELOG.md#042) | Без галочки остаётся верхний файл группы; подтверждение удаления уменьшено, окно прогресса немного увеличено. |
-| [0.4.1](CHANGELOG.md#041) | Увеличены интервалы дерева; уменьшены окна удаления и «О программе»; оптимизировано обновление прогресса удаления. |
-| [0.4.0](CHANGELOG.md#040) | Меню дисков и F5, разделённая кнопка «Выбрать», окна подтверждения, прогресса со «Стоп» и итогов удаления; 8 потоков по умолчанию. |
-| [0.3.3](CHANGELOG.md#033) | Минимальный размер файла не ограничивается по умолчанию; после удаления старый список сменяется итогами. |
-| [0.3.2](CHANGELOG.md#032) | Исправлен выбор папок с русскими именами; по умолчанию все типы, игнорирование имён и дат, безвозвратное удаление. |
-| [0.3.1](CHANGELOG.md#031) | Исправлены окраска групп, перерисовка нижних дисков и освобождение ресурсов; добавлены нативные GUI-тесты Windows. |
-| [0.3.0](CHANGELOG.md#030) | Уточнён классический интерфейс, добавлены исходные значки и фоны, сортировка групп и отдельная страница без совпадений. |
-| [0.2.0](CHANGELOG.md#020) | Параллельный обход каталогов и проверка больших групп, обработка жёстких ссылок и изменившихся файлов, уточнение интерфейса. |
-| [0.1.0](CHANGELOG.md#010) | Первый прототип Windows x64: мастер поиска, RU/EN, фильтры, хеширование с побайтовой проверкой и удаление копий. |
+| [0.4.12](CHANGELOG.md#0412) | Removed the extra divider outline and adjusted its spacing. |
+| [0.4.11](CHANGELOG.md#0411) | Added German, made English the first-launch default, refined the divider, and credited the authors in About. |
+| [0.4.10](CHANGELOG.md#0410) | Cancellation during deletion setup preserves results. Reduced redraws, started maximized, and added a hidden-folder setting. |
+| [0.4.9](CHANGELOG.md#049) | Bold totals, three scan stages, progress counters, active time, and pause, resume, and stop controls. |
+| [0.4.8](CHANGELOG.md#048) | Fixed missed matches when the reference file changes or is locked, and repeat results caused by hidden hard-link paths. |
+| [0.4.7](CHANGELOG.md#047) | Removed flicker when starting another search. F5 refreshes the drive tree. |
+| [0.4.6](CHANGELOG.md#046) | Sorting preserves columns, scroll position, focus, and checked files without rebuilding the list or menu. |
+| [0.4.5](CHANGELOG.md#045) | Column widths survive sorting, resizing, and another search. Restarting restores the defaults. |
+| [0.4.4](CHANGELOG.md#044) | Added inherited folder selections, partial checkboxes, subtree exclusion, and selection persistence after F5. |
+| [0.4.3](CHANGELOG.md#043) | Switched to Segoe UI and made Settings about 30% smaller and centered. |
+| [0.4.2](CHANGELOG.md#042) | Keep the top displayed file in each group. Adjusted deletion dialog sizes. |
+| [0.4.1](CHANGELOG.md#041) | Increased tree row spacing, reduced dialog sizes, and optimized deletion progress updates. |
+| [0.4.0](CHANGELOG.md#040) | Added the drive context menu, split Select button, deletion dialogs, and an 8-worker default. |
+| [0.3.3](CHANGELOG.md#033) | Disabled the minimum size filter by default and replaced stale results with a deletion summary. |
+| [0.3.2](CHANGELOG.md#032) | Fixed Unicode folder selection and updated scan and deletion defaults. |
+| [0.3.1](CHANGELOG.md#031) | Fixed group colors, tree repainting, and resource cleanup. Added native Windows GUI tests. |
+| [0.3.0](CHANGELOG.md#030) | Refined the layout and icons, added group sorting and a dedicated no-matches page. |
+| [0.2.0](CHANGELOG.md#020) | Parallel traversal and large-group verification, handling for hard links and changed files, and layout refinements. |
+| [0.1.0](CHANGELOG.md#010) | First Windows x64 prototype with a search wizard, English and Russian, filters, byte verification, and deletion. |
 
-[Подробный список изменений по всем версиям](CHANGELOG.md).
+[Full changelog](CHANGELOG.md)
 
-## Реализовано
+## Build with Visual Studio 2022
 
-- Настраиваемые **1–128 рабочих потоков**: общая очередь обхода папок, чтение фрагментов,
-  полные хеши и окончательное побайтовое сравнение. Даже одна большая группа дубликатов
-  проверяется несколькими потоками. GUI работает отдельно; сортировка и объединение результатов последовательные.
-- Отбор по размеру, типам файлов, именам и датам; коллизия хеша сама по себе не даёт совпадения.
-- Обработка пересекающихся путей без повторного перечисления. Все подходящие имена жёстких
-  ссылок отображаются в найденной группе; этапы чтения не повторяются для каждого имени,
-  а оценка объёма группы считает физические копии. Одни жёсткие ссылки без независимой копии
-  не образуют группу дубликатов.
-  Символические ссылки и точки повторного анализа Windows пропускаются, включая junction.
-- Проверка идентификатора, размера и дат файла между стадиями. Изменившиеся файлы исключаются.
-- Русский, английский и немецкий интерфейсы; первый запуск на английском, сохранённый выбор языка сохраняется. Переключение и число потоков в **Настройки → Настройки программы**.
-- **Файл → Выход**; **Справка → О программе**. Центра восстановления и архивации нет.
-- Классическая панель дисков, мастер поиска, исходный значок программы и исходные значки типов файлов.
-  Запуск развёрнутым; скрытые папки в дереве по умолчанию не показываются,
-  их отображение включается в настройках и сохраняется между запусками.
-  Размеры и отступы уточнены по [ресурсам оригинала](docs/reference-layout.md).
-- Выбор копий в группах, открытие файла/папки и свойств; удаление в корзину или безвозвратно
-  после подтверждения. Проверка состояния файлов после подтверждения и перед каждой операцией; после попытки
-  удаления требуется новый поиск. В каждой группе должна оставаться копия.
-- Пауза/возобновление и отмена поиска, три этапа и счётчики, активное прошедшее время.
-  Сообщения о проблемах чтения, обработка исключений рабочих потоков.
-- Один поставляемый EXE. C++ runtime статически слинкован; используются системные библиотеки Windows.
-  Настройки создаются в `%LOCALAPPDATA%\Dublicate File Finder\settings.ini`, рядом с EXE файлы не нужны.
-
-## Сборка в Visual Studio 2022
-
-Нужны компонент **Desktop development with C++**, Windows SDK и CMake 3.20+.
+Install **Desktop development with C++**, the Windows SDK, and CMake 3.20 or later.
 
 ```powershell
 cmake -S . -B build -A x64
@@ -67,11 +51,9 @@ cmake --build build --config Release --parallel
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-Результат: `build\Release\Dublicate File Finder.exe`.
-32-битная конфигурация отклоняется. GitHub Actions собирает MSVC x64, запускает тесты и
-прикладывает **только EXE** к успешной сборке. Это не установщик; файл можно запускать напрямую.
+The executable is `build\Release\Dublicate File Finder.exe`. The Windows build requires x64. GitHub Actions builds with MSVC, runs the tests, and uploads the executable on success.
 
-Для проверки движка на Linux:
+To test the engine on Linux:
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
@@ -79,32 +61,11 @@ cmake --build build --parallel
 ctest --test-dir build --output-on-failure
 ```
 
-## Проверки
+## Verification and limits
 
-Тесты работают и в Release. Проверяются границы числа потоков, одинаковые результаты
-при 1/2/128 потоках, пересекающиеся корни, фильтры, Unicode-пути, жёсткие ссылки,
-циклические символические ссылки, отмена, исключения рабочих потоков, изменения файлов,
-одинаковые выборочные фрагменты при разном полном содержимом и сравнение дат.
+- Release tests cover worker limits, identical results at 1, 2, and 128 workers, overlapping roots, filters, Unicode paths, hard links, symlink cycles, cancellation, worker exceptions, changing files, equal samples with different full content, and date comparisons.
+- The Linux engine passed Release, AddressSanitizer, and UndefinedBehaviorSanitizer tests. The Windows executable and tests were also built with Zig/Clang, and Windows engine tests passed under Wine 10. The workflow runs native GUI tests on Windows.
+- A full side-by-side check against version 5.3.0.5 remains incomplete. The reference executable could not start in the cloud environment because its 32-bit Windows runtime was unavailable. Some selection commands and settings pages differ. Appearance also depends on DPI, theme, and fonts. Date handling and matching behavior still need a comparison on the same file set.
+- File records stay in memory during a scan. Performance on large collections, NAS, HDDs, and SSDs depends on available memory and storage throughput. The live scan can encounter changes to files after they are checked.
 
-В облачной Linux-среде пройдены Release-тесты и AddressSanitizer/UndefinedBehaviorSanitizer.
-Windows x64 приложение и тесты дополнительно собраны Zig/Clang; Windows-тесты движка
-пройдены под Wine 10. Работа интерфейса проверяется отдельно от результатов движка.
-
-## Что ещё не завершено
-
-- Полная визуальная и функциональная сверка с запущенной версией 5.3.0.5 на Windows.
-  В облачной среде оригинал не запустился: отсутствует 32-битный Windows runtime.
-- Некоторые дополнительные команды выбора и исходные страницы настроек ещё не воспроизведены полностью.
-  Попиксельное сравнение зависит также от DPI, системной темы и установленных шрифтов.
-- Поведение дат и полная идентичность поиска оригиналу требуют сравнения на одинаковом наборе файлов.
-- Нет постоянного индекса/кеша; список файлов хранится в памяти. Крупные наборы, NAS и
-  разные HDD/SSD требуют измерений. 128 потоков не означают ускорение в 128 раз:
-  ограничением часто становится накопитель.
-- Сканирование не создаёт моментальный снимок файловой системы: файлы могут меняться
-  после проверки. Перед удалением следует закрыть программы, изменяющие найденные файлы.
-
-## Ресурсы эталона
-
-Графические ресурсы происходят из предоставленной пользователем программы Auslogics.
-Их происхождение сохранено в [описании эталона](docs/reference-layout.md).
-Новый исходный код не связан с другими проектами пользователя.
+See the [interface reference and asset provenance](docs/reference-layout.md) for layout details and sources.

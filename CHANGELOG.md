@@ -1,291 +1,129 @@
-# История изменений Dublicate File Finder
+# Dublicate File Finder changelog
 
-Изменения перечислены от новых версий к старым. Текущая версия — **0.4.12**.
-История ранних версий сверена с исходниками и описаниями соответствующих коммитов.
+Current version: **0.4.12**. Entries are listed newest first. Early entries were checked against the source and the corresponding commit descriptions.
 
-[Описание и сборка проекта](README.md)
+[Project overview and build instructions](README.md)
 
 ## 0.4.12
 
-- Удалён лишний верхний контур серой полосы, добавленный в 0.4.11.
-  Как в оригинале, остаются отдельная тонкая линия под подписью и светло-серая
-  полоса с нижним контуром. Толщина полосы — 13 px при 96 DPI; от подписи
-  до тонкой линии — 5 px, от линии до начала полосы — 9 px. Вид одинаков
-  при первом показе и после перерисовки.
-- Проверка первого кадра теперь также проверяет отсутствие третьей линии.
+- Removed the extra top edge from the gray divider band. At 96 DPI, the thin rule sits 5 px below the caption, and the 13 px band begins 9 px below the rule and ends with a bottom edge.
+- The first-paint regression test checks for the two lines and verifies that the appearance is stable after repainting.
 
 ## 0.4.11
 
-- Добавлен немецкий интерфейс: меню, мастер, настройки, поиск, результаты и окна удаления.
-  Все переводы встроены в EXE. При первом запуске выбран английский;
-  сохранённые русский, английский или немецкий сохраняются между запусками.
-- Подпись над разделителем поднята на 6 px при 96 DPI. Верхний и нижний
-  контуры серой полосы рисуются одинаковым цветом с первого отображения;
-  тонкая линия над полосой также имеет явный контур.
-- В «О программе» добавлен автор **matedwq + codex**.
-- Добавлена нативная проверка трёх языков, сохранения выбора, немецкого цикла
-  поиска/удаления и пикселей разделителя на первом кадре и после перерисовки.
+- Added German translations for menus, the wizard, settings, scanning, results, and deletion dialogs. The EXE embeds all translations. English is the first-launch default and language choices persist.
+- Raised the divider caption by 6 px at 96 DPI and made its lines visible on the first paint.
+- Credited **matedwq + codex** in About.
+- Added native tests for all three languages, saved preferences, a German scan and deletion, and divider pixels before and after repainting.
 
 ## 0.4.10
 
-- Отмена в процессе подготовки, до первой попытки удаления, возвращает тот же
-  список результатов: сохраняются галочки, ширина столбцов, выделение и прокрутка.
-  Можно сразу повторить удаление. Если попытки удаления уже были, показываются
-  итоги и старый список по-прежнему очищается.
-- После анализа и удаления меняется только правая страница за одно обновление.
-  Корневое меню, обычные подменю, дерево и статусная строка сохраняют свои окна;
-  меню результатов добавляются/убираются на месте. Нет отключения/повторной установки
-  меню и вызванной этим повторной компоновки всего окна.
-- Программа запускается развёрнутой по умолчанию.
-- Скрытые папки в дереве дисков по умолчанию не отображаются. В настройках добавлен
-  флажок «Показывать скрытые папки» / «Show hidden folders» с сохранением в INI.
-  Размер и центрирование окна настроек сохранены.
-- Это настройка отображения: содержимое выбранного родителя сканируется как раньше.
-  При скрытии/возврате веток сохраняются явно назначенные галочки и исключения;
-  повторный выбор всего родителя очищает его прежние исключения, включая скрытые.
-- Добавлена нативная проверка запуска, настройки и сохранения скрытых папок,
-  отмены подготовки, отсутствия повторных WM_SIZE/перемещения дерева и статуса
-  и единственного построения страницы при завершении анализа/удаления.
+- Canceling deletion preparation before the first removal attempt restores the same results, checkboxes, column widths, selection, and scroll position. If removal was attempted, the summary replaces the old list.
+- Scan and deletion completion update the right pane in one pass. The menu, standard submenus, tree, and status bar remain in place.
+- The window now starts maximized. Hidden folders are hidden in the drive tree by default. **Show hidden folders** persists in the INI file. It affects display only. Existing inclusions and exclusions persist when entries are hidden, and reselecting the parent clears its previous exclusions.
+- Native checks cover startup, hidden-folder settings, cancellation, and stable tree, status, and window layout after scanning and deletion.
 
 ## 0.4.9
 
-- Плашка результатов использует классический Tahoma −11, исходный значок 50×36
-  с отступом 8 px и выравнивание по центру. Число дубликатов и размер в скобках
-  выделены жирным; пояснение остаётся обычным. Смешанный текст переносится по словам.
-- Страница поиска повторяет расположение элементов исходного TFRMPAGEPROGRESS:
-  текущий путь/«Приостановлено», общая полоса, этап, количество, прошедшее время
-  и небольшие кнопки паузы/возобновления и остановки справа от строки этапа.
-- Использованы исходные RU/EN подписи трёх этапов. Счётчик директорий показывает
-  завершённые и уже обнаруженные директории; итог уточняется по мере обхода.
-  При полном чтении показываются обработанные байты. Общая полоса не откатывается
-  при переходе между внутренними стадиями; на паузе становится жёлтой.
-- Настоящая кооперативная пауза во всех рабочих потоках: ожидание без активного
-  опроса между записями и блоками чтения по 64 KiB. Отмена и закрытие окна выводят
-  потоки из паузы; исключение рабочего потока также освобождает ожидающих соседей.
-- Активное прошедшее время исключает паузы. Интерфейс обновляет счётчики по таймеру
-  500 мс; байтовые снимки публикуются не чаще примерно 200 мс. Диапазон 1–128 потоков
-  и результаты сравнения сохраняются.
-- Добавлены проверки паузы/возобновления каждого этапа при 1/8/128 потоках,
-  паузы посреди файла, отмены и исключения на паузе. Нативные тесты проверяют
-  RU/EN, счётчики и время, положение кнопок, изменение размера и закрытие на паузе;
-  сохраняются снимки плашки и страницы поиска.
+- The results hint uses Tahoma at 11 logical pixels and the 50×36 reference icon. Duplicate counts and sizes in parentheses appear in bold. The explanation wraps between words.
+- The search page displays the current path, overall progress, three user-facing stages, counts, and active elapsed time. Pause, resume, and stop buttons sit beside the stage line.
+- Directory totals grow as the scan discovers folders. Full reads report processed bytes. Overall progress stays monotonic and turns yellow when paused.
+- Workers pause cooperatively between records and 64 KiB reads. Canceling, closing the window, or hitting a worker error wakes paused workers. Paused time is excluded. The UI updates every 500 ms and byte snapshots are published at roughly 200 ms intervals.
+- Added pause and resume tests at 1, 8, and 128 workers, including mid-file pause, cancellation, and worker failure. Native tests cover English and Russian controls, counters, timing, resizing, and closing while paused.
 
 ## 0.4.8
 
-- Исправлен пропуск доступных дубликатов, когда общий опорный файл меняется
-  или блокируется после хеширования: оставшиеся файлы сравниваются через другие
-  доступные копии. Смена опорного файла посреди проверки также не разбивает одну
-  группу на несколько отдельных групп. Изменённые и недоступные файлы исключаются с сообщением
-  о проблемах чтения. Проверены изменение опорного файла и настоящая Windows-блокировка.
-- Воспроизведён и исправлен сценарий повторного появления дубликатов с другими
-  путями после успешного удаления: поиск скрывал дополнительные жёсткие ссылки
-  физического файла, и следующий поиск подставлял оставшееся имя.
-- В группе независимых одинаковых копий теперь сразу видны все подходящие имена
-  в выбранных папках. Удаляются только отмеченные пути; стандартный выбор оставляет
-  одно имя на группу. Ссылки вне области поиска не затрагиваются.
-- Чтение фрагментов, хеширование и побайтовое сравнение выполняются по физическим
-  снимкам без повторного чтения всех имён. Имена проверяются отдельно на актуальность;
-  фильтры применяются к каждому пути. Одни ссылки одного файла не образуют группу.
-- Число просмотренных файлов включает все подходящие пути; оценка объёма группы
-  учитывает число физических копий, чтобы не умножать размер на число ссылок.
-- Добавлены проверки PNG/JPG с обычными копиями и жёсткими ссылками на 1/8/128 потоках:
-  полнота первого поиска, стабильность повторных результатов, удаление всех выбранных
-  путей и два чистых повторных поиска. На Windows используется рабочий обработчик
-  удаления и настоящие диалоги при 8 потоках.
+- When a reference file changes or is locked after hashing, verification can continue with other accessible copies. A changed reference no longer fragments one group. Native tests cover changed files and Windows file locks.
+- Results include all eligible hard-link paths inside the selected folders, preventing a duplicate from returning under another path after removal. Only checked paths are removed, and the standard group selection leaves one path unchecked.
+- Samples, hashing, and byte comparisons reuse physical file snapshots. Paths are checked individually for freshness and filters. A single physical file does not form a duplicate group. The scan count includes eligible paths and size estimates count physical copies.
+- Added PNG/JPG scan, delete, and rescan tests with ordinary copies and hard links at 1, 8, and 128 workers. The native Windows deletion test uses 8 workers and the production dialogs.
 
 ## 0.4.7
 
-- «Искать снова» меняет только правую страницу за одно обновление, без
-  промежуточной отрисовки пустого окна и повторной компоновки всего интерфейса.
-- Пункты «Действие» и «Вид» убираются из существующего меню без его пересоздания.
-  Дерево директорий сохраняет элементы, раскрытие, галочки, исключения,
-  выделение и прокрутку. Обновление содержимого директорий остаётся по F5.
-- Нативная проверка охватывает возврат из списка дубликатов, пустого результата
-  и итогов удаления; проверяет единственную сборку страницы, отсутствие
-  промежуточной перерисовки и изменений дерева, а также обновление по F5.
+- **Search Again** redraws the right pane once and removes the Action and View entries from the existing menu.
+- The tree retains its items, expanded branches, checks, exclusions, selection, and scrolling. Use F5 to refresh folder contents.
+- Native coverage includes returning from duplicate results, a no-matches page, and a deletion summary, and verifies the single redraw and explicit F5 refresh.
 
 ## 0.4.6
 
-- Убрана причина мигания при сортировке по заголовкам и через меню «Вид»:
-  меню, список результатов и остальные элементы окна больше не пересоздаются.
-- Стрелки заголовков и отметки меню обновляются на месте. Строки обновляются
-  с двойной буферизацией, без очистки всего окна.
-- Сохраняются ширина столбцов, положение горизонтальной/вертикальной прокрутки,
-  выделенный файл, фокус и привязка галочек к файлам.
-- Нативный тест проверяет сохранение тех же окон и меню, отсутствие пересоздания
-  списка и изменения размеров главного окна, а также прокрутку, выделение,
-  галочки и индикаторы сортировки при щелчках по заголовкам и командах меню.
+- Sorting through headers or the View menu updates the sort indicators and double-buffered rows in place. The list, menus, and main window keep their existing layout.
+- Column widths, scroll positions, focused and selected files, and checkbox assignments are preserved. Native tests exercise headers and menu commands and verify window and menu stability.
 
 ## 0.4.5
 
-- Исправлен сброс ширины столбцов результатов при сортировке щелчком по заголовкам
-  «Имя», «Путь» и другим столбцам, а также через меню «Вид».
-- Текущая ширина всех четырёх столбцов сохраняется при пересоздании списка:
-  изменении размера окна, перемещении разделителя, смене языка и повторном поиске.
-  Сохраняется и столбец, свёрнутый до нулевой ширины.
-- Размеры хранятся только в памяти процесса, без записи в настройки. После закрытия
-  и нового запуска возвращается стандартная ширина столбцов.
-- Добавлена нативная Windows-проверка реальных щелчков по заголовкам, перестроений
-  списка и сброса размеров в отдельно запущенном процессе.
+- All four result column widths, including collapsed columns, survive sorting, window resizing, divider movement, language changes, and new searches.
+- Widths are kept for the current process. Restarting restores the defaults. A native test exercises header clicks, list rebuilds, and a separate process.
 
 ## 0.4.4
 
-- Галочка папки распространяется на все загруженные подпапки; снятие галочки
-  очищает всю ветку. Позже раскрытые подпапки наследуют выбор родителя.
-- Если часть ветки исключена, у родителя показывается квадрат. Щелчок по квадрату
-  выбирает всю ветку. Мышь, пробел, массовый выбор и инверсия используют одну модель.
-- Частичный выбор влияет на поиск: снятая подпапка пропускается целиком, отдельно
-  отмеченная ветка внутри неё снова включается. Собственные файлы выбранного родителя
-  продолжают участвовать в поиске. F5 сохраняет включения и исключения.
-- После снятия последней галочки щелчком/пробелом выделенная строка не выбирает
-  эту папку обратно для поиска. Отдельный щелчок по названию сохраняет прежний
-  способ выбора папки без галочек.
+- Checking or clearing a folder applies to its loaded descendants. Newly expanded nodes inherit their parent's state. Partial selection uses a square, and clicking it selects the whole branch.
+- Excluded subtrees are skipped during scanning. Explicitly checked descendants can be included again, and the chosen parent's own files stay in scope. F5 preserves these rules.
+- Clearing the final checkbox does not immediately reselect its highlighted folder. Clicking a folder name still allows selection without checkboxes.
 
 ## 0.4.3
 
-- Обычный текст интерфейса приведён к Segoe UI 9 пт (−12 px при 96 DPI), заголовки —
-  Segoe UI 12 пт. Новый шрифт используется также в дереве, списке результатов,
-  статусе и элементах диалогов. Высота поясняющего текста увеличена, чтобы строки
-  с новым шрифтом помещались.
-- Настройки уменьшены примерно на 30% по площади и центрируются над главным окном.
-  Компоновка сохраняет обе локализации, выбор языка и 1–128 потоков.
-- Для сохранения согласованных ранее размеров диалогов шаблонный Tahoma 9 пт
-  используется только как основа DLU; видимый текст контролов получает Segoe UI.
+- Changed visible interface text to Segoe UI 9 pt and headings to 12 pt. Taller explanation controls accommodate the font. Dialog templates retain Tahoma 9 pt as the basis for dialog units.
+- Made the Settings window about 30% smaller and centered it over the main window. Kept both languages and the 1–128 worker setting.
 
 ## 0.4.2
 
-- Окно подтверждения «Вы собираетесь удалить…» уменьшено примерно на 30% по площади.
-- Окно прогресса увеличено примерно на 10% по площади относительно 0.4.1.
-- «Выбрать» оставляет без галочки верхний отображаемый файл каждой группы и отмечает
-  остальные. Повторный выбор учитывает текущую сортировку; сама сортировка сохраняет
-  уже назначенные флажки за теми же файлами.
+- Reduced the deletion confirmation area by about 30% and enlarged the progress dialog by about 10% from 0.4.1.
+- **Select** leaves the top displayed file unchecked in each group. Selecting again uses the current order. Sorting preserves checks already assigned to files.
 
 ## 0.4.1
 
-- Высота строк дерева дисков и папок увеличена до 22 логических пикселей при 96 DPI,
-  чтобы вертикальные интервалы соответствовали эталону.
-- Окна прогресса удаления, итогов и «О программе» уменьшены примерно на 30% по
-  площади целого окна, с сохранением читаемого шрифта и кнопок. «О программе»
-  центрируется относительно главного окна. Длинные отчёты об ошибках могут вырасти
-  по высоте, чтобы текст оставался видимым.
-- Удалены блокировки и копирование каждого пути для показа прогресса. Рабочий поток
-  публикует только числовые снимки раз в 64 файла и точные итоговые счётчики.
-  Интерфейс выбирает одно имя раз в 500 мс, пропуская неизменившиеся значения.
-  Завершение передаётся немедленно отдельным сообщением; «Стоп» проверяется между
-  файловыми операциями независимо от таймера показа.
-- Добавлен Windows-замер накладных расходов панели: семь чередующихся пар по
-  4096 удалений, с панелью и без неё, одним и тем же рабочим кодом и проверкой
-  сохранности оригинала. Подготовка файлов и поиск не входят в замер. Проверяется
-  медиана парных отношений времени ≤ 1,10; CSV со временем и CPU включён в
-  тестовый артефакт. Это измерение на конкретном накопителе и системе, а не
-  гарантия для любого оборудования.
+- Increased drive tree rows to 22 logical pixels at 96 DPI.
+- Reduced the deletion progress, summary, and About windows by about 30% in total area. About is centered, and long error reports can expand the dialog.
+- Removed locking and copying on every progress path. The worker publishes numeric snapshots every 64 files and exact final counts. The interface samples one file name every 500 ms and skips unchanged values. Completion is immediate and Stop is checked between file operations.
+- Added a native Windows benchmark using seven alternating pairs of 4,096 deletions with and without progress. It excludes fixture creation and scanning, verifies retained copies, checks a median time ratio of at most 1.10, and exports wall time and CPU time to CSV. Results depend on the system and storage.
 
 ## 0.4.0
 
-- Контекстное меню панели дисков: «Выбрать все», «Отменить выбор», «Инвертировать выбор»,
-  «Обновить» (F5). Обновление перечитывает диски и папки, сохраняя существующие отметки,
-  выделение и раскрытые ветки.
-- Основная часть кнопки «Выбрать» сразу отмечает дубликаты в каждой группе, оставляя
-  одну копию. Меню открывается только стрелкой.
-- Классическое подтверждение удаления с информационным значком и кнопками OK/Отмена.
-  После подтверждения проверка файлов и удаление работают отдельно от интерфейса:
-  окно с синей шапкой, текущим путём, полосой прогресса и кнопкой «Стоп».
-- После удаления или остановки — отдельное уведомление: удалено из выбранных, ошибки,
-  необработанные файлы и способ удаления. Список результатов исчезает, счётчики сохраняются.
-  Остановка прекращает обработку очереди после текущей файловой операции.
-- По умолчанию **8 потоков**; сохранённое пользователем значение остаётся в настройках.
-
-Windows GUI-тесты проверяют контекстное меню, F5, сохранение дерева при обновлении,
-основную кнопку и стрелку, все три окна удаления, отмену, остановку до удаления,
-частичные ошибки и отказ удаления при изменении оставляемого файла после поиска.
-Снимки окон включены в отдельный тестовый артефакт.
+- Added Select All, Deselect All, Invert Selection, and Refresh (F5) to the drive context menu. Refresh preserves checks, selection, and expanded branches.
+- The main part of the Select button checks all but one copy per group. Its arrow opens the menu.
+- Added native confirmation, progress, and completion dialogs. Deletion runs separately from the GUI and Stop ends work after the current file operation.
+- The report shows deleted, selected, failed, and unprocessed counts and the deletion method. The results list is cleared and the counters are retained.
+- Defaulted to 8 worker threads and retained previously saved settings.
+- Windows GUI tests cover tree refresh and selection, split button actions, all three deletion dialogs, cancellation, early stop, partial failures, and rejection when the retained copy changes.
 
 ## 0.3.3
 
-Флажок «Игнорировать файлы, размер которых менее» при запуске снят: по умолчанию
-поиск включает и маленькие файлы.
-
-После подтверждённой операции удаления список исчезает. Отображается страница итогов
-с исходными счётчиками поиска, количеством удалённых файлов, количеством ошибок и
-кнопкой «Искать снова». Устаревшие строки, флажки и команды результатов удаляются.
-Если подтверждение отменено, список остаётся. Частичный отказ удаления отображается
-в итогах; для актуального списка нужен новый поиск.
-
-Windows GUI-тесты выполняют настоящее удаление только временных тестовых файлов:
-проверяют отмену, успешное удаление с сохранением оригиналов, отсутствие старого списка
-после изменения размера окна и частичный отказ на файле с атрибутом «только чтение».
+- Disabled the minimum size filter at startup so small files are included.
+- A confirmed deletion clears stale results and opens a summary with search totals, deletion and error counts, and Search Again. Canceling confirmation keeps the list.
+- Native tests delete temporary fixtures, verify that retained files survive, check that resizing does not restore stale rows, and cover partial failure on a read-only file.
 
 ## 0.3.2
 
-Поиск принимает папку, отмеченную флажком. Если флажков нет, используется папка,
-выделенная строкой в дереве; передаётся её сохранённый Unicode-путь, а не подпись.
-Отмеченные флажками папки имеют приоритет; выделение заголовка «Список дисков»
-не выбирает автоматически все диски.
-
-При запуске установлены:
-- «Среди файлов всех типов»;
-- «Игнорировать имена»;
-- «Игнорировать даты»;
-- «Безвозвратно».
-
-Подтверждение удаления сохраняется. Windows GUI-тест проверяет все четыре значения,
-раскрытие русской папки, выбор флажком/строкой и полноценный поиск двух файлов с
-русскими именами, разными именами и датами. Исходники Windows-тестов компилируются как UTF-8.
+- A checked folder takes priority. With no checks, a highlighted folder provides its stored Unicode path. Highlighting the disk list heading does not select all drives.
+- Search defaults to all file types and ignores names and dates. Permanent deletion is the default and still requires confirmation.
+- Native tests check the defaults, Unicode folder expansion and selection, and scanning files with different names and dates. Windows test sources use UTF-8.
 
 ## 0.3.1
 
-- Фон групп рисуется самим приложением, независимо от темы и механизма custom draw
-  Windows ListView. Первая группа светло-персиковая, следующая белая; длинная первая
-  группа тоже видимо выделена. Нативные заголовки, прокрутка, флажки и выбор сохранены.
-- Убрана заливка фона поверх уже нарисованных строк дерева. После раскрытия/сворачивания
-  папок дерево перерисовывается целиком; диски ниже раскрытой ветки не затираются.
-- Исправлен порядок освобождения шрифтов и изображений при закрытии окна на Windows:
-  ресурсы освобождаются после уничтожения дочерних контролов, до завершения GDI+.
-- В CTest добавлены тесты реальных Windows common controls: пиксели нижних дисков после
-  раскрытия/прокрутки, фон группы из 96 файлов и её границы, сортировка и привязка флажков.
-  GitHub Actions запускает их на Windows и сохраняет BMP-снимки в отдельный тестовый артефакт.
+- The app paints alternating light peach and white group backgrounds while keeping native headers, scrolling, checkboxes, and selection.
+- Expanding or collapsing a folder repaints the tree without obscuring drives below it.
+- Fonts and images are released after destroying the child controls and before GDI+ shutdown.
+- Added Windows CTest coverage for common control pixels, scrolling, a 96-file group, sorting, and checkbox assignments. GitHub Actions saves test screenshots.
 
 ## 0.3.0
 
-Оформление уточнено по трём пользовательским скриншотам: ширина панели дисков,
-классическая верхняя полоса, отступы мастера и нижние кнопки. Из оригинальной BPL
-встроены фон дерева, фон итогов, значки подсказки и повторного поиска.
-
-Результаты отображаются сплошным списком с исходными значками, размерами в КБ/МБ/ГБ
-и временем с секундами. Белый и светло-персиковый фон чередуются **между группами**;
-внутри одной группы фон одинаковый. Меню «Вид → Сортировать по» и заголовки колонок
-сортируют целые группы; флажки сохраняют привязку к файлам. Внизу — выпадающий выбор
-и кнопка удаления с выбором корзины/безвозвратного удаления. Центра восстановления нет.
-
-При отсутствии совпадений открывается отдельная страница «Дубликаты не найдены»
-с таблицей счётчиков и кнопкой «Искать снова», без модального сообщения и пустого списка.
+- Refined the drive pane, toolbar, wizard spacing, and footer buttons. Embedded the reference tree and summary backgrounds and the hint and search icons.
+- Results show grouped rows, file type icons, readable sizes, and timestamps with seconds. The View menu and column headers sort entire groups and preserve per-file checks. The footer supports selection and Recycle Bin or permanent deletion.
+- A dedicated no-matches page shows counters and Search Again.
 
 ## 0.2.0
 
-- Параллельный обход каталогов с общей очередью, чтение фрагментов, расчёт полных
-  хешей и окончательное побайтовое сравнение. Несколько потоков работают и над
-  одной большой группой дубликатов; диапазон настройки — 1–128.
-- Пересекающиеся корни поиска и жёсткие ссылки обрабатываются без повторного
-  подсчёта одного физического файла. Символические ссылки и точки повторного
-  анализа Windows, включая junction, пропускаются.
-- Идентификатор, размер и даты файла перепроверяются между этапами; изменившиеся
-  файлы исключаются. Добавлена обработка исключений рабочих потоков.
-- Классическая геометрия и подписи уточнены по ресурсам версии 5.3.0.5;
-  добавлены исходные значки типов файлов, команды открытия папки и свойств.
-- Статический C++ runtime, явное подключение потоков и запрет 32-битной сборки.
+- Added parallel directory traversal, sampling, full hashing, and final byte comparison. Multiple workers can verify one large duplicate group. The configurable range is 1–128.
+- Avoided repeated physical file counting across overlapping roots and hard links. Skipped symlinks and Windows reparse points, including junctions.
+- Rechecked file identity, size, and dates at each stage and excluded changed files. Added worker exception handling.
+- Refined geometry and labels using the 5.3.0.5 reference resources. Added file type icons and commands to open folders and properties.
+- Linked the C++ runtime statically, linked thread support explicitly, and required Windows x64.
 
 ## 0.1.0
 
-- Первый рабочий прототип самостоятельного приложения на C++20 / Win32 для
-  Windows x64: дерево дисков и папок, мастер поиска и список результатов.
-- Русский и английский интерфейсы, сохранение выбора языка и настройка
-  количества рабочих потоков от 1 до 128.
-- Фильтры типов и размеров файлов, параметры учёта имён и дат.
-- Параллельное хеширование кандидатов с окончательным побайтовым сравнением;
-  обход каталогов в этой версии ещё последовательный.
-- Ручной выбор копий и выбор всех, кроме одной, в группе. Удаление в корзину
-  или безвозвратно после подтверждения с сохранением хотя бы одной копии.
-- Прогресс, отмена поиска и сообщения об ошибках чтения.
-- Меню «Файл → Выход», «Справка → О программе», настройки языка и потоков;
-  центра восстановления и вкладки архивации нет.
-- Поставка одним EXE и сборка через Windows GitHub Actions.
+- First standalone Windows x64 prototype in C++20 and Win32, with a drive tree, search wizard, and result list.
+- Added English and Russian, saved language preferences, and the 1–128 worker setting.
+- Added file type and size filters and name and date options.
+- Hashed candidates in parallel and verified matches byte for byte. Directory traversal was sequential in this version.
+- Added manual and group selection, confirmed Recycle Bin or permanent deletion with one copy retained, progress, cancellation, and read-error reports.
+- Added File → Exit, Help → About, language and thread settings, and a one-EXE Windows GitHub Actions build.

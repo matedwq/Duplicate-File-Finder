@@ -1,179 +1,47 @@
-# Основа классического интерфейса
+# Interface reference and asset provenance
 
-Эталон — `DuplicateFileFinder.exe` из приложенного пользователем `DFF.zip`.
-Из таблицы PE-ресурсов прочитаны бинарные Delphi DFM; машинный код не декомпилировался.
-Из модульной таблицы `duplic.exe` в `enu.lng` и `rus.lng` прочитаны исходные
-подписи страниц, флажков, пояснений и команд выбора; они использованы в новом интерфейсе.
+The layout reference was version 5.3.0.5 of `DuplicateFileFinder.exe` from the user-supplied `DFF.zip`. The project inspected binary Delphi form resources in the PE resource table. Labels for pages, checkboxes, explanations, and selection commands came from the `duplic.exe` sections of `enu.lng` and `rus.lng`. The application logic was written independently.
 
-| Ресурс | Найденные значения (96 DPI) | Применение |
+| Resource | Reference measurements at 96 DPI | Application |
 | --- | --- | --- |
-| `TFRMMAIN` | левая панель 200 px; разделитель 3 px; панель инструментов 30 px; статус 21 px; Tahoma -11 | DFM-основа; в 0.3.0 начальная ширина панели уточнена до 520 px по пользовательским скриншотам (около 650 px при 125% DPI) |
-| `TFRMPAGEOPTIONS` | заголовок (35,25); описание (35,70); подзаголовок (35,117); линия y=137 | мастер поиска с прежними отступами |
-| `TFRMPAGEOPTIONS` | радио (20,25), (20,57); значки (35,88+24*n); флажки (57,88+24*n), внутри центральной панели | расположение типов файлов; встроенные PNG из `Picture.Data` |
-| `TFRMPAGESIZEOPTIONS` | минимальный размер включён; значение 1; единица MB | исходные значения формы, до возможных изменений при запуске оригинала |
-| `TFRMPAGEOTHEROPTIONS` | имена и даты — отдельные флажки с пояснениями | третья страница мастера |
-| `TFRMPAGEDELETEOPTIONS` | корзина, центр восстановления, безвозвратно | центр восстановления исключён по заданию |
-| `TFRMPAGEDUPLICATES` | список занимает центральную панель | убрана добавленная в раннем прототипе отдельная панель предпросмотра |
+| `TFRMMAIN` | 200 px left pane, 3 px divider, 30 px toolbar, 21 px status bar, Tahoma at −11 px | In 0.3.0 the initial pane width was adjusted to 520 px using screenshots, equivalent to about 650 px at 125%. |
+| `TFRMPAGEOPTIONS` | Title (35,25), description (35,70), caption (35,117), rule at y=137 | Search wizard spacing. |
+| `TFRMPAGEOPTIONS` | Radio buttons (20,25) and (20,57), icons (35,88+24*n), checkboxes (57,88+24*n) in the center panel | File type controls and PNGs from `Picture.Data`. |
+| `TFRMPAGESIZEOPTIONS` | Minimum size enabled at 1 MB | Form defaults before any runtime adjustments. The current app starts with the minimum filter disabled. |
+| `TFRMPAGEOTHEROPTIONS` | Separate name and date checkboxes with explanations | Third wizard page. |
+| `TFRMPAGEDELETEOPTIONS` | Recycle Bin, Rescue Center, and permanent removal | The current app offers Recycle Bin and permanent removal. |
+| `TFRMPAGEDUPLICATES` | List occupies the center panel | The separate preview pane from the early prototype was removed. |
 
-`src/win32/app.ico` уже находился в репозитории; он совпадает с `MAINICON` приложенного EXE.
-Пять PNG в `src/win32/assets` извлечены из `TFRMPAGEOPTIONS` и встраиваются в новый EXE.
-Оригинальные EXE, DLL, BPL и LNG в исходники и поставку не включены.
+The repository's `src/win32/app.ico` matches the supplied executable's `MAINICON`. The app embeds five file type PNGs from `TFRMPAGEOPTIONS`, plus the `AXTREEVIEWBACKGROUND`, `AXWATERMARKIMAGE`, `AXHINTBARINFO`, and `AXHINTBARCLOSE` images from `AxComponents20.bpl` and the first icon from the main form's `ilToolbarIcons`. The original EXE, DLL, BPL, and LNG files are excluded from the source tree and release package.
 
-Это **не подтверждение полного визуального совпадения**. DFM не содержит всех значений,
-которые библиотека Auslogics вычисляет при запуске. Нужна сверка на Windows с запущенным
-оригиналом: панели инструментов, меню результатов/сортировка, оформление списка,
-диалог настроек, тексты обеих локализаций, DPI и системная тема.
+Form resources describe design-time layout. Runtime styling, DPI, themes, and installed fonts also affect the result, so the measurements alone cannot establish a full visual match.
 
+## Layout and native verification by version
 
-В 0.3.0 также используются оригинальные `AXTREEVIEWBACKGROUND`, `AXWATERMARKIMAGE`,
-`AXHINTBARINFO`, `AXHINTBARCLOSE` из `AxComponents20.bpl` и первый значок из
-`ilToolbarIcons` главной формы. В поставку встраиваются только соответствующие PNG.
+### 0.3.0–0.3.3
 
-Проверка 0.3.0 под Wine: три группы по 2/3/2 файла. Чтением пикселей из реального
-ListView проверено чередование `#FFFFFF` / `#FFE8D6`, одинаковый фон внутри группы,
-перестановка групп при сортировке по имени и сохранение выбранных имён файлов.
-Проверены формат размера 300000 байт → 292.97 KB, страница без совпадений и отсутствие
-на ней списка файлов и кнопок мастера. Сканирование проверялось на отдельном тестовом диске.
+- **0.3.0.** Wine checks used groups of 2, 3, and 2 files on a separate test drive. Pixel checks covered white and light peach (`#FFE8D6`) group backgrounds, stable per-file checks after sorting, the 300,000 byte → 292.97 KB display, and the separate no-matches page.
+- **0.3.1.** `LVS_OWNERDRAWFIXED` paints each result row so even a single group starts peach. The tree skips its watermark while item coordinates are unavailable, then repaints after `TVN_ITEMEXPANDEDW`. The Windows CTest suite uses real ListView and TreeView controls and checks their pixels.
+- **0.3.2.** With no checked roots, the scan uses the highlighted item's saved UTF-16 `std::filesystem::path` from `TVITEMW::lParam`. The native test expands a nested Cyrillic folder with spaces and invokes `begin_scan` through the normal UI flow. It checks both selection methods and checkbox precedence.
+- **0.3.3.** The no-matches summary layout is reused after deletion. It preserves search counters and shows removal failures while discarding stale results. Canceling confirmation preserves the list. The Unicode search fixture uses small files to exercise the disabled minimum filter.
 
+### 0.4.0–0.4.3
 
-0.3.1 исправляет два расхождения, обнаруженные пользователем на Windows после 0.3.0.
-Результаты используют `LVS_OWNERDRAWFIXED` с явным фоном строки, а не зависят от
-`NMLVCUSTOMDRAW::clrTextBk`. Первая группа теперь персиковая, в том числе когда она одна.
-В дереве удалён `FillRect` после отрисовки элементов: он мог затереть строки ниже
-раскрываемой папки. Если координаты элемента ещё не готовы, водяной знак пропускается;
-после `TVN_ITEMEXPANDEDW` запрашивается полная перерисовка. Тесты в
-`tests/win32_gui_tests.cpp` создают настоящий интерфейс программы и проверяют пиксели
-реальных ListView/TreeView; они включены в Windows CTest, а не только запускаются под Wine.
+- **0.4.0.** Added native deletion confirmation, progress, and completion dialogs. Confirmation and completion use a system information icon, white text area, and gray footer. Progress shows a blue header, current path, bar, and Stop. Long reports grow to fit. The dialogs support English and Russian.
+- **0.4.1.** Tree rows use a 22 px pitch at 96 DPI. Dialog templates changed from 270×116 to 226×94 DLU for progress, 300×116 to 251×94 for completion, and 295×135 to 247×110 for About. Including the frame and title bar, this targets about 70% of the old area. Tests cover actual outer dimensions, About centering, progress updates, and stopping.
+- **0.4.2.** Confirmation changed from 300×110 to 251×89 DLU (about 30% smaller overall), and progress changed from 226×94 to 238×99 DLU (about 10% larger overall). Native tests cover both sizes, cancellation, confirmation, and retaining the top displayed copy under different sort orders.
+- **0.4.3.** Visible text uses Segoe UI 9 pt and headings use 12 pt. The reference DFM contains Tahoma or MS Sans Serif at −11 px. The centered Settings template changed from 335×170 to 281×138 DLU, about 30% smaller including the frame. The template font still defines dialog units.
 
+### 0.4.4–0.4.7
 
-В 0.3.2 исправлен выбор корня поиска: когда флажков нет, выделенная папка передаётся
-по сохранённому `std::filesystem::path` из `TVITEMW::lParam`, с исходными UTF-16 символами.
-В `windows_gui_rendering` добавлен полный поиск через `begin_scan` и оконные сообщения
-для русской вложенной папки с пробелами; отдельно проверяются флажок и выделение строки,
-приоритет флажков и значения по умолчанию, явно заданные пользователем.
+- **0.4.4.** The native tree uses `TVS_EX_PARTIALCHECKBOXES`. A directory selection applies to its files and to unloaded children, and differences among loaded descendants produce the partial square. F5 restores explicit inclusions and exclusions. Tests cover clicks, Space, inheritance, refresh, and nested scan boundaries at 1 and 128 workers, including a sibling with the same path prefix.
+- **0.4.5.** The four ListView widths are captured before recreation and restored afterwards. A separate process verifies the defaults on restart.
+- **0.4.6.** Sorting updates virtual rows, `HDF_SORTUP` and `HDF_SORTDOWN`, and menu marks while preserving handles, focus, and selection. Redraw is suspended while swapping rows. Native tests track `HWND`, `HMENU`, `WM_SIZE`, and `WM_DESTROY` and verify scroll position, column widths, and checks.
+- **0.4.7.** Search Again changes the right pane with the main window temporarily held from repainting. It changes the menu in place and re-enables the tree. Native tests track layout and paint messages from three result states and verify that new folders appear after F5.
 
+### 0.4.9–0.4.12
 
-В 0.3.3 после операции удаления используется та же классическая страница итогов,
-что и для пустого результата, с заголовком «Удаление завершено» и счётчиками.
-Исходная статистика поиска сохраняется, но строки списка и флажки уничтожаются.
-Отмена подтверждения не считается выполненной операцией. При частичном отказе
-показывается число неудалённых файлов. Проверка русских путей теперь использует
-маленькие файлы, чтобы одновременно проверять отключённый по умолчанию порог размера.
-
-
-В 0.4.0 добавлены отдельные нативные окна подтверждения, прогресса и завершения
-удаления по предоставленным пользователем скриншотам. Подтверждение и результат
-используют системный информационный значок, белую область текста и серый подвал;
-окно прогресса — синюю шапку, текущий путь, полосу и «Стоп». Заголовок — название
-самостоятельного приложения Dublicate File Finder. Текст и кнопки доступны на RU/EN.
-Длинные отчёты автоматически увеличивают окно, чтобы не обрезать сведения об ошибках.
-Контекстное меню дерева и разделённая кнопка выбора сохраняют классическое оформление.
-
-
-В 0.4.1 вертикальный шаг дерева установлен в 22 логических пикселя (96 DPI).
-Шаблоны прогресса 270×116 → 226×94 DLU, итогов 300×116 → 251×94 DLU и
-«О программе» 295×135 → 247×110 DLU дают примерно 70% прежней площади всего
-окна с учётом неизменённой рамки/заголовка. Шрифт не уменьшается. GUI-тесты
-проверяют площадь с реальными рамками и метриками диалога, центрирование About
-на RU/EN, отсутствие повторного обновления неизменившегося имени и все прежние
-сценарии удаления/остановки. Большие сообщения об ошибках сохраняют автоматическое
-расширение по высоте.
-
-
-В 0.4.2 подтверждение уменьшено с 300×110 до 251×89 DLU (около −30% площади
-окна с рамкой), прогресс увеличен с 226×94 до 238×99 DLU (около +10%).
-Нативные GUI-тесты проверяют размеры, отмену/подтверждение и сохранение верхней
-отображаемой копии при выборе дубликатов до и после смены сортировки.
-
-
-В 0.4.3 типографика уточнена по предоставленному пользователем Windows-скриншоту:
-Segoe UI 9 пт для текста и 12 пт для заголовков. Это визуальная корректировка
-относительно Tahoma −11 ранней реализации, а не утверждение о значении Font.Name
-в бинарном DFM: исходные формы содержат Tahoma/MS Sans Serif −11 и не описывают
-все изменения оформления при запуске. Системный Segoe UI входит в Windows.
-Диалог настроек 335×170 → 281×138 DLU даёт примерно −30% площади с рамкой и
-центрируется над главным окном. Шаблонная гарнитура диалогов остаётся базой DLU,
-видимый шрифт каждого дочернего контрола заменяется на единый Segoe UI 9 пт.
-
-
-В 0.4.4 дерево использует три состояния: пусто, галочка и квадрат частичного выбора.
-Выбор каталога задаёт обработку его собственных файлов и ещё не загруженных детей;
-различия в уже загруженных потомках дают квадрат. Поэтому можно исключить все
-подпапки, сохранив поиск среди файлов самого выбранного каталога. Раскрытие не
-обходит всё дерево заранее. Отдельные включения/исключения восстанавливаются по F5.
-Иконки состояний предоставляет Windows через TVS_EX_PARTIALCHECKBOXES;
-дополнительных файлов поставки нет. Нативные тесты щёлкают по реальным hit targets,
-проверяют пробел, наследование, частичный выбор, F5 и полноценный поиск с исключением
-и повторным включением вложенной ветки. Тесты движка повторяют эти границы при 1/128
-потоках и проверяют, что одноимённый префикс у соседнего каталога не исключается.
-
-
-В 0.4.5 текущая ширина четырёх столбцов захватывается перед уничтожением
-ListView и восстанавливается при его создании. Это устраняет сброс при обновлении
-меню, сортировке и других перестроениях страницы. Значения не попадают в settings.ini:
-новый процесс использует исходные размеры. Нативный тест сортирует настоящими
-щелчками по заголовкам, меняет окно и разделитель, переключает язык, повторяет поиск
-и запускает отдельный процесс для проверки стандартных размеров.
-
-
-В 0.4.6 сортировка не вызывает make_menu/SetMenu и не перестраивает страницу.
-Обновляются только данные виртуальных строк, HDF_SORTUP/HDF_SORTDOWN и отметки
-пунктов сортировки. На время замены строк подавляется перерисовка ListView, затем
-выполняется один запрос отрисовки без стирания фона. Выделение и фокус следуют
-за теми же идентификаторами файлов; прокрутка восстанавливается при необходимости.
-Нативный тест отслеживает HWND/HMENU и события WM_SIZE/WM_DESTROY, проверяет
-неизменность прокрутки, размеров столбцов, галочек и выбранных файлов.
-
-
-В 0.4.7 переход «Искать снова» не вызывает make_menu/SetMenu/layout.
-Подменю результатов удаляются на месте; сборка правой страницы выполняется
-при временно приостановленной перерисовке родителя. После неё инвалидируется
-только правая панель, без стирания фона. Существующее дерево вновь включается,
-но не перемещается и не перечисляется заново. F5 сохраняет явное обновление.
-Нативная проверка отслеживает создание страницы, WM_SIZE, промежуточные
-WM_PAINT/WM_ERASEBKGND и изменения элементов/положения дерева для трёх
-состояний результатов. Добавленные на диске папки появляются только после F5.
-
-
-В 0.4.9 плашка использует исходный AXHINTBARINFO 50×36 с отступом 8 px;
-начало текста — 72 px. Tahoma −11 и жирный вариант той же высоты применяются
-к плашке и подписям поиска; остальной интерфейс сохраняет шрифты 0.4.3.
-Число и размер в скобках рисуются жирными фрагментами с переносом пояснения.
-Страница поиска следует TFRMPAGEPROGRESS (96 DPI): текущий путь, полоса 14 px,
-этап, количество и прошедшее время через 20 px; кнопки 20×20 с промежутком 5 px
-справа от этапа. Подписи трёх этапов и времени взяты из исходных LNG.
-Пять внутренних стадий движка отображаются как три пользовательских этапа;
-полное хеширование и побайтовое сравнение входят в третий. Общий прогресс
-монотонный, а знаменатель обхода растёт по мере обнаружения директорий.
-Пауза переводит native ProgressBar в PBST_PAUSED. Плоский фон, рамка и зелёная/жёлтая
-заливка рисуются по текущему значению без системной анимации; кнопка показывает треугольник
-возобновления. Worker-пауза действует между записями и блоками чтения по 64 KiB,
-ожидание condition_variable не удерживает очередь директорий и GUI.
-
-
-В 0.4.10 переходы к результатам и итогам удаления выполняются внутри PageUpdate:
-перерисовка правой страницы приостанавливается до завершения построения, а SetMenu
-используется только при первоначальном создании меню. Постоянные подменю сохраняются;
-меню результатов меняются на месте. Дерево при неизменном состоянии доступности
-не перемещается, не перечисляется заново и не меняет цвет повторно. Отмена подготовки
-с нулём попыток удаления оставляет исходный ListView и его состояние без перестройки.
-Настройки остаются 281×138 DLU; строки языка/потоков сдвинуты вверх для нового
-флажка скрытых папок, без изменения размеров/центра. Проверка FILE_ATTRIBUTE_HIDDEN
-применяется к отображению детей дерева. Невидимые правила выбора хранятся до
-повторного раскрытия; их включения/исключения продолжают участвовать в поиске.
-
-
-В 0.4.11 подпись над разделителем поднята на 6 логических px; между её
-нижней границей и тонкой линией остаётся 3 px. Тонкая линия и обе кромки
-серой полосы рисуются явно цветом COLOR_3DSHADOW, без зависимости от первого
-вызова системного SS_ETCHEDHORZ. Проверяется первый кадр и повторная отрисовка.
-Немецкий перевод встроен в EXE; язык первого запуска — английский.
-
-В 0.4.12 по повторному сравнению со скриншотом оригинала убрана верхняя
-обводка серой полосы, добавленная в 0.4.11. Разделитель состоит из двух
-контуров: отдельной тонкой линии над полосой и нижней границы самой полосы.
-Верхняя строка полосы имеет цвет её заливки COLOR_3DFACE.
-Точные размеры разделителя при 96 DPI: тонкая линия 1 px, начало серой полосы
-на 9 px ниже линии, толщина полосы вместе с нижним контуром 13 px
-(около 16 px при масштабировании 125%). Зазор от границы подписи до линии — 5 px,
-как Margins.Top исходного AxPanelSplitter201; подпись поднята ещё на 2 px.
+- **0.4.9.** The hint uses the 50×36 `AXHINTBARINFO` icon at an 8 px inset and starts its text at 72 px. Tahoma −11 is used for the hint and scan labels. The progress layout follows `TFRMPAGEPROGRESS` at 96 DPI with a 14 px bar, 20 px line spacing, and 20×20 controls separated by 5 px. Five engine stages appear as three user-facing steps. A paused bar uses `PBST_PAUSED` with a yellow fill. Workers wait on a condition variable between records and 64 KiB reads, leaving the UI and directory queue available.
+- **0.4.10.** `PageUpdate` batches result and deletion panes. `SetMenu` is used during initial setup, and later menu changes happen in place. Canceling preparation with zero deletion attempts preserves the original ListView. Settings remain 281×138 DLU. The hidden folder filter uses `FILE_ATTRIBUTE_HIDDEN` for display and preserves invisible scan selection rules.
+- **0.4.11.** Raised the caption 6 logical px, leaving a 3 px gap. The thin rule and both band edges used `COLOR_3DSHADOW`, avoiding dependence on the first `SS_ETCHEDHORZ` paint. German is embedded and English is the first-launch default.
+- **0.4.12.** Removed the top band outline. At 96 DPI the 1 px rule is 5 px below the caption, the gray band starts 9 px below the rule, and its height including the bottom edge is 13 px (about 16 px at 125%). The band's top row shares the `COLOR_3DFACE` fill. The test verifies first paint and repaint.
