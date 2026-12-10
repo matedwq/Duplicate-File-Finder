@@ -47,3 +47,7 @@ Run [48489529217](https://github.com/matedwq/Duplicate-File-Finder/actions/runs/
 ## Clean main and packaging
 
 Main clean source commit [108ee574544c08e0049b0715ef5f24e9e847d7c2](https://github.com/matedwq/Duplicate-File-Finder/commit/108ee574544c08e0049b0715ef5f24e9e847d7c2). All 13 src blobs are identical to the qualified tree. Tests, development docs, scripts and workflows are kept in the qualification branch; main has only source, build metadata, README and license notices. Build the exact main commit on the two native hosts, verify PE machine type, version and size, and package one common source archive. Prepare a draft release with binaries and SHA256. Publication as stable is not automatic because inherited third-party material redistribution permissions remain unverified. 
+
+## Owner approval and stable publication
+
+The owner matedwq explicitly confirmed full rights to the inherited resources and instructed publication as the latest stable release. The distribution hold is lifted. The already-qualified, packaged main commit 108ee574544c08e0049b0715ef5f24e9e847d7c2 is unchanged. The historical provenance and existing code-specific MIT scope in the qualified binary are retained; owner confirmation supersedes earlier unverified-rights statements. Packaging run [48490661593](https://github.com/matedwq/Duplicate-File-Finder/actions/runs/48490661593) succeeded. Publish the existing draft after verifying all four assets and its target.

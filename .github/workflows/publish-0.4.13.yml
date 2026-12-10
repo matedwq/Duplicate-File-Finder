@@ -1,0 +1,51 @@
+name: Publish 0.4.13 Stable
+on:
+  push:
+    branches: [v0.4.13_MIT_About_Embedded_Resources]
+    paths: ['.github/workflows/publish-0.4.13.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE_SHA: 108ee574544c08e0049b0715ef5f24e9e847d7c2
+      RELEASE_TAG: v0.4.13
+    steps:
+      - name: Verify approved draft and publish as latest stable
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/releases/476276888" > /tmp/release.json
+          jq -e --arg sha "$RELEASE_SHA" --arg tag "$RELEASE_TAG" '
+            .tag_name == $tag and .target_commitish == $sha and .prerelease == false and
+            ([.assets[] | {name,size}] | sort_by(.name)) ==
+            ([{"name":"Dublicate-File-Finder-0.4.13-AMD64.exe","size":658432},{"name":"Dublicate-File-Finder-0.4.13-ARM64.exe","size":673280},{"name":"Dublicate-File-Finder-0.4.13-source.zip","size":114133},{"name":"SHA256SUMS.txt","size":316}] | sort_by(.name))
+          ' /tmp/release.json
+          cat > /tmp/notes.md <<'EOF'
+          ## Dublicate File Finder 0.4.13 — Stable
+
+          Native Windows portable executables, with matching clean C++20 source.
+
+          | Architecture | Download |
+          | --- | --- |
+          | AMD64 (Intel/AMD) | [AMD64 EXE](https://github.com/matedwq/Duplicate-File-Finder/releases/download/v0.4.13/Dublicate-File-Finder-0.4.13-AMD64.exe) |
+          | ARM64 (Windows on ARM) | [ARM64 EXE](https://github.com/matedwq/Duplicate-File-Finder/releases/download/v0.4.13/Dublicate-File-Finder-0.4.13-ARM64.exe) |
+          | Common source | [Source ZIP](https://github.com/matedwq/Duplicate-File-Finder/releases/download/v0.4.13/Dublicate-File-Finder-0.4.13-source.zip) |
+
+          ### Changes
+          - MIT license for project code; author matedwq.
+          - Redesigned About with version, native architecture and full MIT text, no initial text selection.
+          - All 11 images embedded in C++ source; lossless PNG compression saves 5,060 bytes (8.04%). ICO unchanged.
+          - Standard Release optimization without IPO/LTCG; scanning and deletion engine unchanged.
+          - Native qualification: AMD64 8/8, ARM64 8/8, asset verification 11/11.
+          - Clean source commit: 108ee574544c08e0049b0715ef5f24e9e847d7c2.
+          - [SHA256 checksums](https://github.com/matedwq/Duplicate-File-Finder/releases/download/v0.4.13/SHA256SUMS.txt).
+
+          The project owner has confirmed rights to distribute all included resources. Earlier qualification notices about unverified distribution rights are superseded by that confirmation; the existing MIT code license and asset provenance are preserved.
+          EOF
+          gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease=false --latest --notes-file /tmp/notes.md
+          gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq '{tag_name,draft,prerelease,html_url}'
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = "$RELEASE_TAG"
