@@ -81,4 +81,4 @@ See the [interface reference and asset provenance](docs/reference-layout.md) for
 
 ## License and embedded assets
 
-Original project code is licensed under [MIT](LICENSE), copyright 2026 matedwq. Third-party reference images and UI text are excluded; see [third-party notices](THIRD_PARTY_NOTICES.md). The C++ asset header stores the original lossless bytes; the Windows build recreates native resources at configure time (Windows PowerShell; Python 3 for cross-build hosts). No additional runtime component is required. Redistribution permissions for the inherited assets are not verified.
+Original project code is licensed under [MIT](LICENSE), copyright 2026 matedwq. Third-party reference images and UI text are excluded; see [third-party notices](THIRD_PARTY_NOTICES.md). The C++ asset header stores losslessly recompressed PNGs and the unchanged ICO (57,898 bytes total); the Windows build recreates native resources at configure time (Windows PowerShell; Python 3 for cross-build hosts). No additional runtime component is required. Redistribution permissions for the inherited assets are not verified.

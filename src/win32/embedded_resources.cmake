@@ -1,4 +1,4 @@
-# Materialize unchanged native Win32 resources from the C++ asset header.
+# Materialize lossless native Win32 resources from the C++ asset header.
 set(DFF_ASSET_HEADER "${CMAKE_CURRENT_SOURCE_DIR}/src/win32/embedded_images.h")
 set(DFF_RESOURCE_DIR "${CMAKE_CURRENT_BINARY_DIR}/embedded_resources")
 file(MAKE_DIRECTORY "${DFF_RESOURCE_DIR}/assets")

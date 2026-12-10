@@ -48,4 +48,4 @@ Form resources describe design-time layout. Runtime styling, DPI, themes, and in
 
 ### 0.4.13
 
-The eleven referenced image files were relocated to `src/win32/embedded_images.h`. Native Win32 resources are reconstructed at configure time. The MIT license applies only to independently authored code; see `THIRD_PARTY_NOTICES.md` for inherited resources and translated UI text. Redistribution rights for these materials have not been verified.
+The eleven referenced image files were relocated to `src/win32/embedded_images.h`. Native Win32 resources are reconstructed at configure time. PNGs were recompressed losslessly (all inflated scanlines and non-IDAT chunks unchanged); the ICO is byte-identical. The MIT license applies only to independently authored code; see `THIRD_PARTY_NOTICES.md` for inherited resources and translated UI text. Redistribution rights for these materials have not been verified.
