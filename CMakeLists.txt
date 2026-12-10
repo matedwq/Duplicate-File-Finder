@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.20)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
-project(DublicateFileFinder VERSION 0.4.12 LANGUAGES CXX)
+project(DublicateFileFinder VERSION 0.4.13 LANGUAGES CXX)
 find_package(Threads REQUIRED)
 
 set(CMAKE_CXX_STANDARD 20)
@@ -52,7 +52,9 @@ if(WIN32)
     set_property(TARGET DublicateFileFinder PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
     set_property(TARGET dff_core PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
     # app.rc embeds the custom Windows 10/11 manifest; suppress the linker-generated one.
-    target_link_options(DublicateFileFinder PRIVATE /MANIFEST:NO)
+    target_compile_options(DublicateFileFinder PRIVATE $<$<CONFIG:Release>:/Gy> $<$<CONFIG:Release>:/Gw>)
+    target_compile_options(dff_core PRIVATE $<$<CONFIG:Release>:/Gy> $<$<CONFIG:Release>:/Gw>)
+    target_link_options(DublicateFileFinder PRIVATE /MANIFEST:NO $<$<CONFIG:Release>:/OPT:REF> $<$<CONFIG:Release>:/OPT:ICF>)
   endif()
 endif()
 

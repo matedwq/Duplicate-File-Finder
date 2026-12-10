@@ -45,3 +45,7 @@ Form resources describe design-time layout. Runtime styling, DPI, themes, and in
 - **0.4.10.** `PageUpdate` batches result and deletion panes. `SetMenu` is used during initial setup, and later menu changes happen in place. Canceling preparation with zero deletion attempts preserves the original ListView. Settings remain 281×138 DLU. The hidden folder filter uses `FILE_ATTRIBUTE_HIDDEN` for display and preserves invisible scan selection rules.
 - **0.4.11.** Raised the caption 6 logical px, leaving a 3 px gap. The thin rule and both band edges used `COLOR_3DSHADOW`, avoiding dependence on the first `SS_ETCHEDHORZ` paint. German is embedded and English is the first-launch default.
 - **0.4.12.** Removed the top band outline. At 96 DPI the 1 px rule is 5 px below the caption, the gray band starts 9 px below the rule, and its height including the bottom edge is 13 px (about 16 px at 125%). The band's top row shares the `COLOR_3DFACE` fill. The test verifies first paint and repaint.
+
+### 0.4.13
+
+The eleven referenced image files were relocated to `src/win32/embedded_images.h`. Native Win32 resources are reconstructed at configure time. The MIT license applies only to independently authored code; see `THIRD_PARTY_NOTICES.md` for inherited resources and translated UI text. Redistribution rights for these materials have not been verified.

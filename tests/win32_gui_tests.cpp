@@ -311,19 +311,29 @@ int main(int argc,char** argv) {
         }
         app.language=Language::russian;
 
-        std::cerr << "STAGE compact centered About dialog\n";
+        std::cerr << "STAGE centered MIT About dialog\n";
         for(bool russian:{true,false}) {
             app.language=russian?Language::russian:Language::english;bool seen=false;
             DialogAnswer answer(window,IDOK);
             answer.onComplete=[&](HWND dialog) {
-                seen=true;check_dialog_area(dialog,295,135);
-                require_gui(native_text(GetDlgItem(dialog,IDC_ABOUT_AUTHOR))==(russian?L"Автор: matedwq + codex":L"Author: matedwq + codex"),"About author is missing or untranslated");
+                seen=true;
+                require_gui(native_text(GetDlgItem(dialog,IDC_ABOUT_LICENSE))==dff_mit_license,"About license text mismatch");
+                require_gui((GetWindowLongPtrW(GetDlgItem(dialog,IDC_ABOUT_LICENSE),GWL_STYLE)&ES_READONLY)!=0,"About license must be read-only");
+                require_gui(SendDlgItemMessageW(dialog,IDC_ABOUT_LICENSE,EM_GETSEL,0,0)==0,"About license must not be selected on open");
+                require_gui(GetFocus()==GetDlgItem(dialog,IDOK),"About initial focus must be OK");
+                require_gui(native_text(GetDlgItem(dialog,IDC_ABOUT_DESCRIPTION))==(russian?L"Лицензия: MIT (код проекта)":L"License: MIT (project code)"),"About license type is missing or untranslated");
+#ifdef DFF_ARM64
+                require_gui(native_text(GetDlgItem(dialog,IDC_ABOUT_INFO))==L"Dublicate File Finder 0.4.13 ARM64","About ARM64 version mismatch");
+#else
+                require_gui(native_text(GetDlgItem(dialog,IDC_ABOUT_INFO))==L"Dublicate File Finder 0.4.13 AMD64","About AMD64 version mismatch");
+#endif
+                require_gui(native_text(GetDlgItem(dialog,IDC_ABOUT_AUTHOR))==(russian?L"Автор: matedwq":L"Author: matedwq"),"About author is missing or untranslated");
                 RECT parent{},bounds{};GetWindowRect(window,&parent);GetWindowRect(dialog,&bounds);
                 require_gui(std::abs((parent.left+parent.right)-(bounds.left+bounds.right))<=2 && std::abs((parent.top+parent.bottom)-(bounds.top+bounds.bottom))<=2,"About is not centered over its owner");
                 Capture(dialog).save(artifacts/(russian?L"about-ru.bmp":L"about-en.bmp"));
             };
             SendMessageW(window,WM_COMMAND,IDM_ABOUT,0);
-            require_gui(seen && !answer.unexpected,"Compact About dialog failed");
+            require_gui(seen && !answer.unexpected,"MIT About dialog failed");
         }
         app.language=Language::russian;
 

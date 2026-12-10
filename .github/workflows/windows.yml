@@ -46,6 +46,13 @@ jobs:
             }
             Write-Host ("{0}: PE32+ machine 0x{1:X4} on {2}" -f $name, $machine, $hostArchitecture)
           }
+      - name: Verify embedded resource layout
+        run: |
+          $images = @(Get-ChildItem src -Recurse -File | Where-Object { $_.Extension -in '.png','.ico','.bmp','.jpg','.jpeg','.gif','.webp','.svg' })
+          if ($images.Count -ne 0) { throw 'Standalone image files remain in source' }
+          $exe = Get-Item 'build/Release/Dublicate File Finder.exe'
+          Write-Host ("Release executable size: {0} bytes" -f $exe.Length)
+          Get-FileHash $exe.FullName -Algorithm SHA256
       - name: Test engine and native Windows GUI
         run: ctest --test-dir build -C Release --output-on-failure
       - name: Show deletion progress measurements
@@ -58,7 +65,7 @@ jobs:
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: Dublicate-File-Finder-0.4.12-${{ matrix.platform }}
+          name: Dublicate-File-Finder-0.4.13-${{ matrix.platform }}
           path: build/Release/Dublicate File Finder.exe
           if-no-files-found: error
           retention-days: 30

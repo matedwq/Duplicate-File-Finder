@@ -2,7 +2,7 @@
 
 A standalone duplicate file finder for **Windows x64 and Windows ARM64**, built with C++20 and Win32.
 
-**Current version: 0.4.12.** Download the portable executable from the [latest release](https://github.com/matedwq/Duplicate-File-Finder/releases/latest). Choose the x64 EXE for Intel or AMD PCs, or the ARM64 EXE for Windows on ARM. Both builds are native 64-bit applications and run directly. The C++ runtime is linked statically, and the program uses Windows system libraries. Settings are stored in `%LOCALAPPDATA%\Dublicate File Finder\settings.ini`.
+**Current version: 0.4.13.** Download the portable executable from the [latest release](https://github.com/matedwq/Duplicate-File-Finder/releases/latest). Choose the x64 EXE for Intel or AMD PCs, or the ARM64 EXE for Windows on ARM. Both builds are native 64-bit applications and run directly. The C++ runtime is linked statically, and the program uses Windows system libraries. Settings are stored in `%LOCALAPPDATA%\Dublicate File Finder\settings.ini`.
 
 ## Features
 
@@ -19,6 +19,7 @@ A standalone duplicate file finder for **Windows x64 and Windows ARM64**, built 
 
 | Version | Highlights |
 | --- | --- |
+| [0.4.13](CHANGELOG.md#0413) | MIT project-code license, localized About with native architecture, and embedded image sources. |
 | [0.4.12](CHANGELOG.md#0412) | Removed the extra divider outline and adjusted its spacing. |
 | [0.4.11](CHANGELOG.md#0411) | Added German, made English the first-launch default, refined the divider, and credited the authors in About. |
 | [0.4.10](CHANGELOG.md#0410) | Cancellation during deletion setup preserves results. Reduced redraws, started maximized, and added a hidden-folder setting. |
@@ -77,3 +78,7 @@ ctest --test-dir build --output-on-failure
 - File records stay in memory during a scan. Performance on large collections, NAS, HDDs, and SSDs depends on available memory and storage throughput. The live scan can encounter changes to files after they are checked.
 
 See the [interface reference and asset provenance](docs/reference-layout.md) for layout details and sources.
+
+## License and embedded assets
+
+Original project code is licensed under [MIT](LICENSE), copyright 2026 matedwq. Third-party reference images and UI text are excluded; see [third-party notices](THIRD_PARTY_NOTICES.md). The C++ asset header stores the original lossless bytes; the Windows build recreates native resources at configure time (Windows PowerShell; Python 3 for cross-build hosts). No additional runtime component is required. Redistribution permissions for the inherited assets are not verified.

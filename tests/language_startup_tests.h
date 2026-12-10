@@ -71,15 +71,16 @@ void test_language_startup(const std::filesystem::path& root,HWND window,const s
         DialogAnswer answer(window,IDOK);bool seen=false;
         answer.onComplete=[&](HWND dialog) {
             seen=true;
-            require_gui(native_text(dialog)==L"Über das Programm" && native_text(GetDlgItem(dialog,IDC_ABOUT_AUTHOR))==L"Autor: matedwq + codex","German About title or author is incorrect");
+            require_gui(native_text(dialog)==L"Über das Programm" && native_text(GetDlgItem(dialog,IDC_ABOUT_AUTHOR))==L"Autor: matedwq","German About title or author is incorrect");
 #ifdef DFF_ARM64
             constexpr auto architecture = L" ARM64";
 #else
-            constexpr auto architecture = L" x64";
+            constexpr auto architecture = L" AMD64";
 #endif
             require_gui(native_text(GetDlgItem(dialog,IDC_ABOUT_INFO)).ends_with(architecture) &&
-                        native_text(GetDlgItem(dialog,IDC_ABOUT_DESCRIPTION)) ==
-                            std::wstring(L"Eigenständige Suche nach Dateiduplikaten für Windows")+architecture,
+                        native_text(GetDlgItem(dialog,IDC_ABOUT_DESCRIPTION))==L"Lizenz: MIT (Projektcode)" &&
+                        native_text(GetDlgItem(dialog,IDC_ABOUT_LICENSE))==dff_mit_license &&
+                        SendDlgItemMessageW(dialog,IDC_ABOUT_LICENSE,EM_GETSEL,0,0)==0,
                         "About build architecture or German description is incorrect");
             Capture(dialog).save(artifacts/L"about-de.bmp");
         };
