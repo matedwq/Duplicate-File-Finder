@@ -28,6 +28,7 @@
 #include "resource.h"
 #include "duplicate_engine.h"
 #include "german_messages.h"
+#include "license_text.h"
 
 #pragma comment(lib, "comctl32.lib")
 #pragma comment(lib, "gdiplus.lib")
@@ -1289,25 +1290,34 @@ INT_PTR CALLBACK settings_proc(HWND dialog, UINT message, WPARAM w, LPARAM) {
     return FALSE;
 }
 
-INT_PTR CALLBACK about_proc(HWND dialog, UINT message, WPARAM w, LPARAM) {
+INT_PTR CALLBACK about_proc(HWND dialog, UINT message, WPARAM w, LPARAM l) {
     if (message == WM_INITDIALOG) {
         apply_dialog_font(dialog);center_dialog(dialog);
         SetWindowTextW(dialog, tr(L"About", L"О программе"));
-        SetDlgItemTextW(dialog, IDC_ABOUT_AUTHOR, tr(L"Author: matedwq + codex", L"Автор: matedwq + codex"));
-#ifdef DFF_ARM64
-        constexpr auto architecture = L" ARM64";
-#else
-        constexpr auto architecture = L" x64";
-#endif
-        std::wstring description = tr(L"Independent duplicate file finder for Windows",
-                                     L"Независимая программа поиска дубликатов для Windows");
-        description += architecture;
-        SetDlgItemTextW(dialog, IDC_ABOUT_DESCRIPTION, description.c_str());
-        return TRUE;
+        SetDlgItemTextW(dialog, IDC_ABOUT_AUTHOR, tr(L"Author: matedwq", L"Автор: matedwq"));
+        SetDlgItemTextW(dialog, IDC_ABOUT_DESCRIPTION, tr(L"License: MIT (project code)", L"Лицензия: MIT (код проекта)"));
+        SetDlgItemTextW(dialog, IDC_ABOUT_NOTICE, tr(L"Third-party resources and text are excluded from MIT.", L"Сторонние ресурсы и тексты не подпадают под MIT."));
+        SendDlgItemMessageW(dialog, IDC_ABOUT_INFO, WM_SETFONT, reinterpret_cast<WPARAM>(app.titleFont), TRUE);
+        SetDlgItemTextW(dialog, IDC_ABOUT_LICENSE, dff_mit_license);
+        SetFocus(GetDlgItem(dialog, IDOK));
+        SendDlgItemMessageW(dialog, IDC_ABOUT_LICENSE, EM_SETSEL, 0, 0);
+        SendDlgItemMessageW(dialog, IDC_ABOUT_LICENSE, EM_SCROLLCARET, 0, 0);
+        return FALSE;
+    }
+    if (message == WM_PAINT) {
+        PAINTSTRUCT paint{}; HDC dc = BeginPaint(dialog, &paint);
+        paint_dialog_background(dialog, dc); EndPaint(dialog, &paint); return TRUE;
+    }
+    if (message == WM_CTLCOLORSTATIC) {
+        auto dc = reinterpret_cast<HDC>(w);
+        SetBkColor(dc, RGB(255,255,255));
+        if (reinterpret_cast<HWND>(l) == GetDlgItem(dialog, IDC_ABOUT_INFO)) SetTextColor(dc, blue);
+        return reinterpret_cast<INT_PTR>(app.background);
     }
     if (message == WM_COMMAND && (LOWORD(w) == IDOK || LOWORD(w) == IDCANCEL)) {
         EndDialog(dialog, LOWORD(w)); return TRUE;
     }
+    if (message == WM_CLOSE) { EndDialog(dialog, IDCANCEL); return TRUE; }
     return FALSE;
 }
 
