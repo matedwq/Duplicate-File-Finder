@@ -7,7 +7,21 @@ on:
   workflow_dispatch:
 
 jobs:
+  optimize-assets:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Optimize PNG data without changing scanlines or metadata
+        run: |
+          python3 -m pip install --user zopfli
+          python3 tests/qualification/optimize_assets.py src/win32/embedded_images.h optimized/embedded_images.h
+      - uses: actions/upload-artifact@v4
+        with:
+          name: optimized-embedded-images
+          path: optimized/embedded_images.h
+          if-no-files-found: error
   build:
+    needs: optimize-assets
     name: Windows ${{ matrix.platform }}
     strategy:
       fail-fast: false
@@ -22,6 +36,10 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: optimized-embedded-images
+          path: src/win32
       - name: Configure Release
         run: cmake -S . -B build -A ${{ matrix.platform }}
       - name: Build application and tests
@@ -61,6 +79,15 @@ jobs:
           if (Test-Path build/gui-test-artifacts/deletion-progress-benchmark.csv) {
             Get-Content build/gui-test-artifacts/deletion-progress-benchmark.csv
           }
+      - name: Compare 0.4.12, normal Release and IPO Release on same host
+        run: ./tests/qualification/compare.ps1 -Platform ${{ matrix.platform }}
+      - name: Upload performance measurements
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Scan-comparison-${{ matrix.platform }}
+          path: build/scan-comparison.csv
+          if-no-files-found: ignore
       - name: Upload EXE only
         if: success()
         uses: actions/upload-artifact@v4

@@ -89,3 +89,9 @@ if(BUILD_TESTING)
     set_tests_properties(deletion_progress_overhead PROPERTIES TIMEOUT 180 RUN_SERIAL TRUE)
   endif()
 endif()
+
+# Qualification benchmark; excluded from the clean release source tree.
+if(BUILD_TESTING AND WIN32)
+  add_executable(dff_scan_benchmark tests/qualification/scan_benchmark.cpp)
+  target_link_libraries(dff_scan_benchmark PRIVATE dff_core)
+endif()
