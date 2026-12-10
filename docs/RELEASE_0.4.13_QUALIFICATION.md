@@ -32,6 +32,18 @@ Run [48488093519](https://github.com/matedwq/Duplicate-File-Finder/actions/runs/
 
 Decision: ordinary Release on both architectures, without IPO/LTCG; no engine changes. Optimized header committed. Keep original graphics provenance and separate third-party notice. The test results do not establish third-party redistribution rights.
 
-## Final qualification — pending
+## Final qualification — completed
 
 Rebuild directly from the committed optimized header without any generated input artifact or optimizer dependency. Verify all source image contents against 0.4.12: same non-IDAT chunks, same inflated data and CRCs, same ICO. Run all eight native CTest cases on each architecture; measure executable size and deletion overhead. The clean main tree must exclude qualification scripts, tests, logs, generated assets, and binaries, but retain necessary CMake/RC/manifest files, LICENSE and third-party notices. Stable release publication remains subject to redistribution rights.
+
+Run [48489529217](https://github.com/matedwq/Duplicate-File-Finder/actions/runs/48489529217) succeeded on all jobs. Asset validation 11/11, native CTest AMD64 8/8, ARM64 8/8. Ordinary Release, IPO explicitly off.
+
+| Metric | AMD64 | ARM64 |
+| --- | ---: | ---: |
+| Final qualified EXE bytes | 658432 | 673280 |
+| Deletion progress overhead | 6.51248% | 0.677616% |
+| Total CTest seconds | 74.41 | 80.57 |
+
+## Clean main and packaging
+
+Main clean source commit [108ee574544c08e0049b0715ef5f24e9e847d7c2](https://github.com/matedwq/Duplicate-File-Finder/commit/108ee574544c08e0049b0715ef5f24e9e847d7c2). All 13 src blobs are identical to the qualified tree. Tests, development docs, scripts and workflows are kept in the qualification branch; main has only source, build metadata, README and license notices. Build the exact main commit on the two native hosts, verify PE machine type, version and size, and package one common source archive. Prepare a draft release with binaries and SHA256. Publication as stable is not automatic because inherited third-party material redistribution permissions remain unverified. 

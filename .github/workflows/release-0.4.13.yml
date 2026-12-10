@@ -1,0 +1,111 @@
+name: 0.4.13 Clean Release Packaging
+on:
+  push:
+    branches: [v0.4.13_MIT_About_Embedded_Resources]
+    paths: ['.github/workflows/release-0.4.13.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  RELEASE_SHA: 108ee574544c08e0049b0715ef5f24e9e847d7c2
+  RELEASE_TAG: v0.4.13
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: x64
+            label: AMD64
+            runner: windows-2022
+            machine: '0x8664'
+            qualified_size: 658432
+          - platform: ARM64
+            label: ARM64
+            runner: windows-11-arm
+            machine: '0xaa64'
+            qualified_size: 673280
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.RELEASE_SHA }}
+      - name: Verify clean source and native runner
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD) -ne $env:RELEASE_SHA) { throw 'Source revision mismatch' }
+          foreach ($path in 'tests','docs','.github') { if (Test-Path $path) { throw "Unexpected development content: $path" } }
+          if ([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString() -ine '${{ matrix.platform }}') { throw 'Non-native runner' }
+          $files = @(git ls-files)
+          if ($files.Count -ne 18) { throw 'Unexpected source tree file count' }
+      - name: Build clean portable executable
+        run: |
+          cmake -S . -B build -A ${{ matrix.platform }} -DCMAKE_INTERPROCEDURAL_OPTIMIZATION=OFF -DCMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE=OFF
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build --config Release --parallel
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Validate PE, version and size
+        shell: pwsh
+        run: |
+          $exe = Get-Item 'build/Release/Dublicate File Finder.exe'
+          $bytes = [IO.File]::ReadAllBytes($exe.FullName)
+          $off = [BitConverter]::ToInt32($bytes,0x3c)
+          if ([BitConverter]::ToUInt16($bytes,$off+4) -ne [int]'${{ matrix.machine }}' -or [BitConverter]::ToUInt16($bytes,$off+24) -ne 0x20b) { throw 'Incorrect PE architecture' }
+          if ($exe.VersionInfo.ProductVersion -ne '0.4.13') { throw "Incorrect version: $($exe.VersionInfo.ProductVersion)" }
+          if ($exe.Length -ne ${{ matrix.qualified_size }}) { throw "Size differs from qualified build: $($exe.Length)" }
+          New-Item -ItemType Directory dist -Force | Out-Null
+          Copy-Item $exe.FullName 'dist/Dublicate-File-Finder-0.4.13-${{ matrix.label }}.exe'
+          Get-FileHash 'dist/Dublicate-File-Finder-0.4.13-${{ matrix.label }}.exe' -Algorithm SHA256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: clean-${{ matrix.label }}
+          path: dist/*.exe
+          if-no-files-found: error
+  package:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.RELEASE_SHA }}
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: clean-*
+          path: dist
+          merge-multiple: true
+      - name: Archive clean source and calculate hashes
+        run: |
+          test "$(git rev-parse HEAD)" = "$RELEASE_SHA"
+          git archive --format=zip --prefix=Dublicate-File-Finder-0.4.13/ -o dist/Dublicate-File-Finder-0.4.13-source.zip "$RELEASE_SHA"
+          cd dist
+          sha256sum *.exe *.zip > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: clean-release-0.4.13
+          path: dist/*
+          if-no-files-found: error
+      - name: Prepare draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            test "$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = true
+            test "$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json targetCommitish --jq .targetCommitish)" = "$RELEASE_SHA"
+            gh release upload "$RELEASE_TAG" dist/* --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            cat > /tmp/release-notes.md <<'EOF'
+          ## 0.4.13
+          - Native AMD64 and ARM64 portable EXEs, with matching clean C++ source.
+          - MIT license for independently authored code; About shows author matedwq, architecture and full license, no initial text selection.
+          - 11 embedded image resources, lossless PNG optimization (62,958 to 57,898 bytes); ICO unchanged.
+          - Standard Release optimization; no IPO/LTCG.
+          - Native qualification 16/16 tests and 11/11 resource checks.
+          - SHA256SUMS.txt contains hashes of packaged files.
+          
+          Third-party reference images and UI text are excluded from MIT; redistribution permissions have not been verified. This draft is retained for owner review.
+          EOF
+            gh release create "$RELEASE_TAG" dist/* --repo "$GITHUB_REPOSITORY" --target "$RELEASE_SHA" --title 'Dublicate File Finder 0.4.13' --notes-file /tmp/release-notes.md --draft
+          fi
