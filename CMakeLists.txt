@@ -35,10 +35,12 @@ if(WIN32)
     endif()
     set(dff_arch_definition DFF_X64)
   endif()
+  include(src/win32/embedded_resources.cmake)
   add_executable(DublicateFileFinder WIN32
     src/win32/main.cpp
-    src/win32/app.rc
+    "${DFF_RESOURCE_DIR}/app.rc"
   )
+  target_include_directories(DublicateFileFinder PRIVATE src/win32)
   set_target_properties(DublicateFileFinder PROPERTIES OUTPUT_NAME "Dublicate File Finder")
   target_compile_definitions(DublicateFileFinder PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX ${dff_arch_definition})
   target_link_libraries(DublicateFileFinder PRIVATE dff_core comctl32 shell32 shlwapi ole32 uuid comdlg32 gdiplus msimg32 gdi32)
@@ -61,7 +63,7 @@ if(BUILD_TESTING)
   target_compile_options(dff_core_tests PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/utf-8>)
   add_test(NAME duplicate_engine COMMAND dff_core_tests)
   if(WIN32)
-    add_executable(dff_gui_tests tests/win32_gui_tests.cpp src/win32/app.rc)
+    add_executable(dff_gui_tests tests/win32_gui_tests.cpp "${DFF_RESOURCE_DIR}/app.rc")
     target_include_directories(dff_gui_tests PRIVATE src/win32)
     target_compile_definitions(dff_gui_tests PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX ${dff_arch_definition})
     target_compile_options(dff_gui_tests PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/utf-8> $<$<CXX_COMPILER_ID:MSVC>:/Zi>)

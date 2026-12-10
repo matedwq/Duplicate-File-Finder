@@ -1,3 +1,4 @@
+// Embedded resource source SHA256: @DFF_ASSET_SHA@
 #include <windows.h>
 #include <commctrl.h>
 #include "resource.h"
@@ -10,18 +11,18 @@
 #define DFF_FILE_DESCRIPTION "Dublicate File Finder x64\0"
 #endif
 
-IDI_MAIN ICON "app.ico"
-6100 RCDATA "assets/images.png"
-6101 RCDATA "assets/audio.png"
-6102 RCDATA "assets/video.png"
-6103 RCDATA "assets/archives.png"
-6104 RCDATA "assets/applications.png"
-6110 RCDATA "assets/tree-background.png"
-6111 RCDATA "assets/page-watermark.png"
-6112 RCDATA "assets/hint-info.png"
-6113 RCDATA "assets/hint-close.png"
-6114 RCDATA "assets/search-again.png"
-1 RT_MANIFEST "app.manifest"
+IDI_MAIN ICON "@DFF_RESOURCE_DIR@/app.ico"
+6100 RCDATA "@DFF_RESOURCE_DIR@/assets/images.png"
+6101 RCDATA "@DFF_RESOURCE_DIR@/assets/audio.png"
+6102 RCDATA "@DFF_RESOURCE_DIR@/assets/video.png"
+6103 RCDATA "@DFF_RESOURCE_DIR@/assets/archives.png"
+6104 RCDATA "@DFF_RESOURCE_DIR@/assets/applications.png"
+6110 RCDATA "@DFF_RESOURCE_DIR@/assets/tree-background.png"
+6111 RCDATA "@DFF_RESOURCE_DIR@/assets/page-watermark.png"
+6112 RCDATA "@DFF_RESOURCE_DIR@/assets/hint-info.png"
+6113 RCDATA "@DFF_RESOURCE_DIR@/assets/hint-close.png"
+6114 RCDATA "@DFF_RESOURCE_DIR@/assets/search-again.png"
+1 RT_MANIFEST "@CMAKE_CURRENT_SOURCE_DIR@/src/win32/app.manifest"
 
 LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
 
