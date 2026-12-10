@@ -51,3 +51,7 @@ Main clean source commit [108ee574544c08e0049b0715ef5f24e9e847d7c2](https://gith
 ## Owner approval and stable publication
 
 The owner matedwq explicitly confirmed full rights to the inherited resources and instructed publication as the latest stable release. The distribution hold is lifted. The already-qualified, packaged main commit 108ee574544c08e0049b0715ef5f24e9e847d7c2 is unchanged. The historical provenance and existing code-specific MIT scope in the qualified binary are retained; owner confirmation supersedes earlier unverified-rights statements. Packaging run [48490661593](https://github.com/matedwq/Duplicate-File-Finder/actions/runs/48490661593) succeeded. Publish the existing draft after verifying all four assets and its target.
+
+## Product documentation update
+
+The owner requested English-only user-facing documentation on all branches. Main README now describes stable capabilities and platforms, not development changes. Release descriptions link to the separate changelog. The original released source archive and EXE assets remain unchanged; the Main documentation update supersedes earlier wording about distribution rights.

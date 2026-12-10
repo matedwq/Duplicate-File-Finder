@@ -1,0 +1,19 @@
+name: Update English release descriptions
+on:
+  push:
+    branches: [v0.4.13_MIT_About_Embedded_Resources]
+    paths: ['.github/workflows/release-descriptions.yml']
+permissions:
+  contents: write
+jobs:
+  descriptions:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Update user-facing descriptions only
+        run: |
+          gh release edit v0.4.12 --repo "$GITHUB_REPOSITORY" --notes-file docs/releases/v0.4.12.md
+          gh release edit v0.4.13 --repo "$GITHUB_REPOSITORY" --notes-file docs/releases/v0.4.13.md --latest --draft=false --prerelease=false
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = v0.4.13
