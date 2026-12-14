@@ -2,7 +2,8 @@ name: Windows Builds
 
 on:
   push:
-    branches: [main, v0.4.13_MIT_About_Embedded_Resources]
+    branches: [archive]
+    paths: ['src/**', 'tests/**', 'CMakeLists.txt', '.github/workflows/windows.yml']
   pull_request:
   workflow_dispatch:
 
