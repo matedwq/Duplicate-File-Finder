@@ -1,0 +1,17 @@
+/build/
+/out/
+/.vs/
+/CMakeFiles/
+/reference/
+/resources/
+/upload/
+*.user
+*.suo
+*.pdb
+*.obj
+*.ilk
+*.exe
+!src/win32/app.ico
+/build-*/
+
+/gui-test-artifacts/
