@@ -1296,7 +1296,6 @@ INT_PTR CALLBACK about_proc(HWND dialog, UINT message, WPARAM w, LPARAM l) {
         SetWindowTextW(dialog, tr(L"About", L"О программе"));
         SetDlgItemTextW(dialog, IDC_ABOUT_AUTHOR, tr(L"Author: matedwq", L"Автор: matedwq"));
         SetDlgItemTextW(dialog, IDC_ABOUT_DESCRIPTION, tr(L"License: MIT (project code)", L"Лицензия: MIT (код проекта)"));
-        SetDlgItemTextW(dialog, IDC_ABOUT_NOTICE, tr(L"Third-party resources and text are excluded from MIT.", L"Сторонние ресурсы и тексты не подпадают под MIT."));
         SendDlgItemMessageW(dialog, IDC_ABOUT_INFO, WM_SETFONT, reinterpret_cast<WPARAM>(app.titleFont), TRUE);
         SetDlgItemTextW(dialog, IDC_ABOUT_LICENSE, dff_mit_license);
         SetFocus(GetDlgItem(dialog, IDOK));

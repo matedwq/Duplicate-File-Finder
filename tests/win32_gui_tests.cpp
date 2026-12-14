@@ -322,6 +322,7 @@ int main(int argc,char** argv) {
                 require_gui(SendDlgItemMessageW(dialog,IDC_ABOUT_LICENSE,EM_GETSEL,0,0)==0,"About license must not be selected on open");
                 require_gui(GetFocus()==GetDlgItem(dialog,IDOK),"About initial focus must be OK");
                 require_gui(native_text(GetDlgItem(dialog,IDC_ABOUT_DESCRIPTION))==(russian?L"Лицензия: MIT (код проекта)":L"License: MIT (project code)"),"About license type is missing or untranslated");
+                require_gui(native_text(GetDlgItem(dialog,IDC_ABOUT_NOTICE)).empty(),"Unexpected About notice");
 #ifdef DFF_ARM64
                 require_gui(native_text(GetDlgItem(dialog,IDC_ABOUT_INFO))==L"Dublicate File Finder 0.4.13 ARM64","About ARM64 version mismatch");
 #else

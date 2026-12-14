@@ -2,7 +2,7 @@ name: Windows Builds
 
 on:
   push:
-    branches: [main]
+    branches: [main, v0.4.13_MIT_About_Embedded_Resources]
   pull_request:
   workflow_dispatch:
 

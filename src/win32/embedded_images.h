@@ -1,7 +1,7 @@
 #pragma once
 
 // Losslessly recompressed PNGs and original ICO bytes; decoded only at configure time.
-// Third-party material: see THIRD_PARTY_NOTICES.md.
+// All image data needed by the build is contained in this header.
 namespace dff_embedded {
 inline constexpr char app_ico[] =
     "AAABAAMAMDAAAAEAIACoJQAANgAAACAgAAABACAAqBAAAN4lAAAQEAAAAQAgAGgEAACGNgAAKAAAADAAAABgAAAAAQAgAAAA"

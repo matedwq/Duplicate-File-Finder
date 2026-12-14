@@ -48,4 +48,4 @@ Form resources describe design-time layout. Runtime styling, DPI, themes, and in
 
 ### 0.4.13
 
-The eleven referenced image files were relocated to `src/win32/embedded_images.h`. Native Win32 resources are reconstructed at configure time. PNGs were recompressed losslessly (all inflated scanlines and non-IDAT chunks unchanged); the ICO is byte-identical. The MIT license applies only to independently authored code; see `THIRD_PARTY_NOTICES.md` for inherited resources and translated UI text. Redistribution rights for these materials have not been verified.
+The eleven referenced image files were relocated to `src/win32/embedded_images.h`. Native Win32 resources are reconstructed at configure time. PNGs were recompressed losslessly (all inflated scanlines and non-IDAT chunks unchanged); the ICO is byte-identical. The project code is licensed under MIT. The owner matedwq confirmed full rights to distribute the included resources on December 10, 2026. The original source provenance above is preserved as a development record; the build does not require the reference executable or its libraries.

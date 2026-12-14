@@ -6,7 +6,9 @@ Current version: **0.4.13**. Entries are listed newest first. Early entries were
 
 ## 0.4.13
 
-- Added the MIT license for independently authored project code, with a separate third-party notice.
+- Documentation cleanup: remove obsolete rights warnings after owner confirmation; keep the project-code MIT license and factual asset history. About notice removed in the candidate build, pending native qualification.
+
+- Added the MIT license for project code.
 - About now shows version, AMD64/ARM64, author matedwq and the complete MIT text, with no selection on opening and the main-window visual style.
 - Moved all eleven original image resources into a C++ header; losslessly optimized PNG and unchanged ICO bytes are reconstructed at configure time and linked as native PE resources. No runtime decoding layer was added.
 - PNG IDAT recompression reduced graphics from 62,958 to 57,898 bytes, with identical inflated scanlines and non-IDAT chunks. ICO is unchanged.

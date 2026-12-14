@@ -52,7 +52,7 @@ source, target = map(pathlib.Path, sys.argv[1:3])
 pattern = r'inline constexpr char (\w+)\[\] =\s*(.*?);'
 items = re.findall(pattern, source.read_text(), re.S)
 assert len(items) == 11
-header = "#pragma once\n\n// Lossless PNG/ICO resources; decoded only at configure time.\n// Third-party material: see THIRD_PARTY_NOTICES.md.\nnamespace dff_embedded {\n"
+header = "#pragma once\n\n// Lossless PNG/ICO resources; decoded only at configure time.\n// All image data needed by the build is contained in this header.\nnamespace dff_embedded {\n"
 total_old = total_new = 0
 for name, literals in items:
     data = base64.b64decode(re.sub(r'[\s"]', '', literals), validate=True)

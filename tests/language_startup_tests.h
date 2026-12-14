@@ -82,6 +82,7 @@ void test_language_startup(const std::filesystem::path& root,HWND window,const s
                         native_text(GetDlgItem(dialog,IDC_ABOUT_LICENSE))==dff_mit_license &&
                         SendDlgItemMessageW(dialog,IDC_ABOUT_LICENSE,EM_GETSEL,0,0)==0,
                         "About build architecture or German description is incorrect");
+            require_gui(native_text(GetDlgItem(dialog,IDC_ABOUT_NOTICE)).empty(),"Unexpected German About notice");
             Capture(dialog).save(artifacts/L"about-de.bmp");
         };
         SendMessageW(window,WM_COMMAND,IDM_ABOUT,0);require_gui(seen && !answer.unexpected,"German About dialog failed");

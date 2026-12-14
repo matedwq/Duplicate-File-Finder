@@ -9,4 +9,4 @@ This branch retains the development and testing materials for version 0.4.13. Th
 - [Build and verification guide](docs/BUILD_AND_VERIFICATION.md)
 - [Interface reference and asset provenance](docs/reference-layout.md)
 
-Project code: MIT, copyright 2026 matedwq. The owner has confirmed distribution rights for the included resources; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+Project code: [MIT](LICENSE), copyright 2026 matedwq. All build inputs are included in the repository.
