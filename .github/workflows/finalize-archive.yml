@@ -1,0 +1,97 @@
+name: Finalize development archive
+on:
+  push:
+    branches: [archive]
+    paths: ['.github/workflows/finalize-archive.yml']
+permissions:
+  contents: write
+concurrency:
+  group: refresh-release-0.4.13
+  cancel-in-progress: false
+env:
+  OLD_MAIN: 45a4269e1d5cb89c88ddc1ecd532178a376392ae
+  OLD_DEV: 2cc21956440aba13bf86ab762ce55159dbb8bdc1
+  OLD_LEGACY: c2284f5720e8184ad291e1ee1077a2c42f6bd56c
+  OLD_DEV_BRANCH: v0.4.13_MIT_About_Embedded_Resources
+  OLD_LEGACY_BRANCH: codex/classic-ui-parallel-engine
+  RELEASE_TAG: v0.4.13
+jobs:
+  finalize:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Verify archived histories and prepare stable documentation link
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          api="repos/$GITHUB_REPOSITORY"
+          archive="$(git rev-parse HEAD)"
+          for commit in "$OLD_DEV" "$OLD_LEGACY" "$OLD_MAIN"; do git merge-base --is-ancestor "$commit" "$archive"; done
+          git diff --exit-code "$OLD_MAIN" "$archive" -- src
+          test "$(gh api "$api/git/ref/heads/main" --jq .object.sha)" = "$OLD_MAIN"
+          test "$(gh api "$api/git/ref/tags/$RELEASE_TAG" --jq .object.sha)" = "$OLD_MAIN"
+          test "$(gh api "$api/git/ref/heads/$OLD_DEV_BRANCH" --jq .object.sha)" = "$OLD_DEV"
+          test "$(gh api "$api/git/ref/heads/$OLD_LEGACY_BRANCH" --jq .object.sha)" = "$OLD_LEGACY"
+          gh api "$api/releases/latest" > "$RUNNER_TEMP/prior.json"
+          jq -e --arg sha "$OLD_MAIN" '.tag_name == "v0.4.13" and .target_commitish == $sha and .draft == false and .prerelease == false and .immutable != true' "$RUNNER_TEMP/prior.json"
+          mkdir -p "$RUNNER_TEMP/previous" "$RUNNER_TEMP/refreshed"
+          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/previous"
+          (cd "$RUNNER_TEMP/previous" && sha256sum -c SHA256SUMS.txt)
+          cp docs/releases/v0.4.12.md "$RUNNER_TEMP/v0.4.12.md"
+          cp docs/releases/v0.4.13.md "$RUNNER_TEMP/v0.4.13.md"
+          git switch --detach "$OLD_MAIN"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          python3 -c 'from pathlib import Path; p=Path("README.md"); s=p.read_text(); assert s.count("v0.4.13_MIT_About_Embedded_Resources")==1; p.write_text(s.replace("v0.4.13_MIT_About_Embedded_Resources","archive"))'
+          git add README.md
+          root="$(git commit-tree "$(git write-tree)" -m 'Initial clean source release 0.4.13')"
+          test "$(git rev-list --parents -n 1 "$root")" = "$root"
+          test "$(git rev-list --count "$root")" -eq 1
+          test "$(git diff --name-only "$OLD_MAIN" "$root")" = README.md
+          test "$(git ls-tree -r --name-only "$root" | wc -l)" -eq 17
+          git diff --exit-code "$OLD_MAIN" "$root" -- src CMakeLists.txt LICENSE
+          cp "$RUNNER_TEMP/previous/"*.exe "$RUNNER_TEMP/refreshed/"
+          git archive --format=zip --prefix=Dublicate-File-Finder-0.4.13/ -o "$RUNNER_TEMP/refreshed/Dublicate-File-Finder-0.4.13-source.zip" "$root"
+          (cd "$RUNNER_TEMP/refreshed" && sha256sum *.exe *.zip > SHA256SUMS.txt && sha256sum -c SHA256SUMS.txt)
+          echo "ROOT_SHA=$root" >> "$GITHUB_ENV"
+          echo "ARCHIVE_SHA=$archive" >> "$GITHUB_ENV"
+      - name: Update clean Main and release documentation
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          api="repos/$GITHUB_REPOSITORY"
+          git push --atomic --force-with-lease="refs/heads/main:$OLD_MAIN" --force-with-lease="refs/tags/$RELEASE_TAG:$OLD_MAIN" origin "$ROOT_SHA:refs/heads/main" "$ROOT_SHA:refs/tags/$RELEASE_TAG"
+          gh release upload "$RELEASE_TAG" "$RUNNER_TEMP/refreshed/Dublicate-File-Finder-0.4.13-source.zip" "$RUNNER_TEMP/refreshed/SHA256SUMS.txt" --repo "$GITHUB_REPOSITORY" --clobber
+          gh release edit v0.4.12 --repo "$GITHUB_REPOSITORY" --notes-file "$RUNNER_TEMP/v0.4.12.md"
+          gh release edit "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --notes-file "$RUNNER_TEMP/v0.4.13.md" --latest --draft=false --prerelease=false
+          gh api --method PATCH "$api/releases/476276888" -f target_commitish="$ROOT_SHA" -f make_latest=true --jq .tag_name
+          gh api "$api/releases/latest" > "$RUNNER_TEMP/final.json"
+          jq -e --arg sha "$ROOT_SHA" '.tag_name == "v0.4.13" and .target_commitish == $sha and .draft == false and .prerelease == false and (.assets | length) == 4' "$RUNNER_TEMP/final.json"
+          for file in "$RUNNER_TEMP/refreshed/"*; do
+            name="$(basename "$file")"
+            digest="sha256:$(sha256sum "$file" | cut -d' ' -f1)"
+            jq -e --arg n "$name" --arg d "$digest" 'any(.assets[]; .name == $n and .digest == $d)' "$RUNNER_TEMP/final.json"
+          done
+          test "$(gh api "$api/git/ref/heads/main" --jq .object.sha)" = "$ROOT_SHA"
+          test "$(gh api "$api/git/ref/tags/$RELEASE_TAG" --jq .object.sha)" = "$ROOT_SHA"
+          gh api "$api/git/commits/$ROOT_SHA" | jq -e '.parents == []'
+      - name: Remove superseded branch refs after verification
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          api="repos/$GITHUB_REPOSITORY"
+          test "$(gh api "$api/git/ref/heads/archive" --jq .object.sha)" = "$ARCHIVE_SHA"
+          for commit in "$OLD_DEV" "$OLD_LEGACY" "$OLD_MAIN"; do git merge-base --is-ancestor "$commit" "$ARCHIVE_SHA"; done
+          git push --atomic --force-with-lease="refs/heads/$OLD_DEV_BRANCH:$OLD_DEV" --force-with-lease="refs/heads/$OLD_LEGACY_BRANCH:$OLD_LEGACY" origin ":refs/heads/$OLD_DEV_BRANCH" ":refs/heads/$OLD_LEGACY_BRANCH"
+          gh api --paginate "$api/branches?per_page=100" --jq '.[].name' | sort > "$RUNNER_TEMP/branches.txt"
+          printf 'archive\nmain\n' | diff - "$RUNNER_TEMP/branches.txt"
+          cat "$RUNNER_TEMP/branches.txt"
+          echo "Archive preserves all previous branch heads. Main remains a one-commit root."
