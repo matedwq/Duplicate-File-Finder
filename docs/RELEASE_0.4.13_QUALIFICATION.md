@@ -58,3 +58,9 @@ The owner requested English-only user-facing documentation on all branches. Main
 ## Documentation and About cleanup
 
 The owner requested removal of obsolete rights warnings. The separate notice was removed; factual resource provenance and the owner's confirmation are retained in [reference-layout.md](reference-layout.md). About no longer displays a redundant exclusion warning; the license type and full MIT text are unchanged. The candidate must pass native tests before changing the released executable. No file-search or deletion logic was changed.
+
+## Qualified About refresh (same version)
+
+Run [49209494079](https://github.com/matedwq/Duplicate-File-Finder/actions/runs/49209494079): AMD64 8/8, ARM64 initially 7/8 because deletion progress overhead was 14.0667%. Re-running without any source or threshold changes yielded ARM64 8/8 and 6.27617% median overhead (AMD64 2.69306%). All 11 image checks passed. The engine, deletion-dialog implementation, and benchmark remained unchanged. Qualified EXE sizes: AMD64 657920, ARM64 672256 bytes.
+
+The owner requested a clean main refresh without merging the development branch and with the version unchanged. Main commit [bc695a3198ebc5005f259a227f6a2f8255a2ed88](https://github.com/matedwq/Duplicate-File-Finder/commit/bc695a3198ebc5005f259a227f6a2f8255a2ed88) contains exactly 17 files, including all 13 qualified src blobs and necessary build/license/product documentation; no development tests or workflows. Refresh the existing mutable v0.4.13 release from that exact revision, with native builds, a matching source ZIP, SHA256 checksums and tag alignment. Preserve the previous v0.4.12 release unchanged.

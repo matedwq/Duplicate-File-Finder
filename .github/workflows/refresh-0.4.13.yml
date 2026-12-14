@@ -1,0 +1,123 @@
+name: Refresh 0.4.13 Stable
+on:
+  push:
+    branches: [v0.4.13_MIT_About_Embedded_Resources]
+    paths: ['.github/workflows/refresh-0.4.13.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: refresh-release-0.4.13
+  cancel-in-progress: false
+env:
+  RELEASE_SHA: bc695a3198ebc5005f259a227f6a2f8255a2ed88
+  RELEASE_TAG: v0.4.13
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: x64
+            label: AMD64
+            runner: windows-2022
+            machine: '0x8664'
+            qualified_size: 657920
+          - platform: ARM64
+            label: ARM64
+            runner: windows-11-arm
+            machine: '0xaa64'
+            qualified_size: 672256
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.RELEASE_SHA }}
+      - name: Verify clean native source
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD) -ne $env:RELEASE_SHA) { throw 'Source revision mismatch' }
+          foreach ($path in 'tests','docs','.github','THIRD_PARTY_NOTICES.md') { if (Test-Path $path) { throw "Unexpected development file: $path" } }
+          if (@(git ls-files).Count -ne 17) { throw 'Unexpected source file count' }
+          if ([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString() -ine '${{ matrix.platform }}') { throw 'Non-native runner' }
+      - name: Build Release
+        shell: pwsh
+        run: |
+          cmake -S . -B build -A ${{ matrix.platform }} -DCMAKE_INTERPROCEDURAL_OPTIMIZATION=OFF -DCMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE=OFF
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build build --config Release --parallel
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify PE and version
+        shell: pwsh
+        run: |
+          $exe = Get-Item 'build/Release/Dublicate File Finder.exe'
+          $bytes = [IO.File]::ReadAllBytes($exe.FullName)
+          $off = [BitConverter]::ToInt32($bytes,0x3c)
+          if ([BitConverter]::ToUInt16($bytes,$off+4) -ne [int]'${{ matrix.machine }}' -or [BitConverter]::ToUInt16($bytes,$off+24) -ne 0x20b) { throw 'Incorrect PE architecture' }
+          if ($exe.VersionInfo.ProductVersion -ne '0.4.13') { throw 'Incorrect version' }
+          if ($exe.Length -ne ${{ matrix.qualified_size }}) { throw "Unexpected EXE size: $($exe.Length)" }
+          New-Item -ItemType Directory dist -Force | Out-Null
+          Copy-Item $exe.FullName 'dist/Dublicate-File-Finder-0.4.13-${{ matrix.label }}.exe'
+          Get-FileHash 'dist/Dublicate-File-Finder-0.4.13-${{ matrix.label }}.exe' -Algorithm SHA256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: refreshed-${{ matrix.label }}
+          path: dist/*.exe
+          if-no-files-found: error
+  package-and-publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.RELEASE_SHA }}
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: refreshed-*
+          merge-multiple: true
+          path: dist
+      - name: Package clean source and checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$RELEASE_SHA"
+          test "$(git ls-files | wc -l)" -eq 17
+          git archive --format=zip --prefix=Dublicate-File-Finder-0.4.13/ -o dist/Dublicate-File-Finder-0.4.13-source.zip "$RELEASE_SHA"
+          cd dist
+          sha256sum *.exe *.zip > SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: refreshed-release-0.4.13
+          path: dist/*
+          if-no-files-found: error
+      - name: Refresh existing stable release and tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          api="repos/$GITHUB_REPOSITORY"
+          gh api "$api/releases/476276888" > /tmp/release.json
+          jq -e '.tag_name == "v0.4.13" and .draft == false and .prerelease == false and .immutable != true' /tmp/release.json
+          current="$(gh api "$api/git/ref/tags/$RELEASE_TAG" --jq .object.sha)"
+          test "$current" = 108ee574544c08e0049b0715ef5f24e9e847d7c2 || test "$current" = "$RELEASE_SHA"
+          # Keep an archive of the prior four assets before replacing them.
+          mkdir -p /tmp/previous
+          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --dir /tmp/previous
+          (cd /tmp/previous && sha256sum -c SHA256SUMS.txt)
+          gh release upload "$RELEASE_TAG" dist/* --repo "$GITHUB_REPOSITORY" --clobber
+          # Confirm every uploaded digest before moving the release tag.
+          gh api "$api/releases/476276888" > /tmp/updated.json
+          for file in dist/*; do
+            name="$(basename "$file")"
+            digest="sha256:$(sha256sum "$file" | cut -d' ' -f1)"
+            jq -e --arg n "$name" --arg d "$digest" 'any(.assets[]; .name == $n and .digest == $d)' /tmp/updated.json
+          done
+          gh api --method PATCH "$api/git/refs/tags/$RELEASE_TAG" -f sha="$RELEASE_SHA" -F force=true --jq .object.sha
+          gh api --method PATCH "$api/releases/476276888" -f target_commitish="$RELEASE_SHA" -f make_latest=true -F draft=false -F prerelease=false --jq .tag_name
+          test "$(gh api "$api/git/ref/tags/$RELEASE_TAG" --jq .object.sha)" = "$RELEASE_SHA"
+          test "$(gh api "$api/releases/latest" --jq .tag_name)" = "$RELEASE_TAG"
